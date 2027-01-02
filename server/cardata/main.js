@@ -40,12 +40,13 @@ const crypto = require('crypto');
 const tls = require('tls');
 const Log = require('../lib/log');
 const IO = require('../lib/report_io');
+const Bad = require('../lib/bad_files');
 const Card = require('../lib/car_card');
 const B = require('./bmw');
 const K = require('./keys');
 const P = require('./plan');
 
-const VERSION = '0.48.0';
+const VERSION = '0.50.1';
 const UA = 'catrec-cardata/' + VERSION;
 const STREAM_HOST = 'customer.streaming-cardata.bmwgroup.com', STREAM_PORT = 9000;
 const SCOPE = 'authenticate_user openid cardata:api:read cardata:streaming:read';
@@ -172,7 +173,7 @@ function start(opts) {
 
     const st = {
         state: 'off', why: null, ready: false, closed: false, killed: false, dataOk: false,
-        keep: emptyKeep(), f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity, faults: null, faultsDirty: false, basic: null, basicSkip: 0,
+        keep: emptyKeep(), kept: false, f: {}, polled: null, stateDirty: false, heard: null, heardDirty: false, heardAt: -Infinity, faults: null, faultsDirty: false, basic: null, basicSkip: 0,
         stream: { state: 'off', since: null, msg: null, odd: null, next: null },
         set: { host, port }, sess: null, leaving: false, manual: false, kick: false, make: false, old: [], nextAsk: 0,
         dirty: false, dirtyAt: 0, refreshFails: 0, refreshNet: false, quietOff: null, delFor: null, t0: now()
@@ -298,7 +299,8 @@ function start(opts) {
                 ok: k.poll.ok, try: k.poll.try, next: nextPlan(t), every_s: (live() ? P.PACE_LIVE : P.PACE) / 1000,
                 rest: k.rest !== null && k.rest > t ? k.rest : null, used: P.used(k.calls, t), hand: P.hand(k.calls, t)
             },
-            stream: { state: S.state, proved: k.proved === true, since: S.since, msg: S.msg, odd: S.odd, next: S.next }
+            stream: { state: S.state, proved: k.proved === true, since: S.since, msg: S.msg, odd: S.odd, next: S.next },
+            ...(st.kept ? { kept: true } : {})                              // off, and a login of BMW's is still in the keys folder
         };
     }
 
@@ -1145,6 +1147,7 @@ function start(opts) {
                 Object.keys(back).forEach((name) => { if (name !== 'calls' && name !== 'codes' && name !== 'refreshes' && name !== 'rest') k[name] = back[name]; });
                 return undefined;
             }
+            if (!(await dropBad())) log.warn('cardata_file', { name: 'keep.json.bad', reason: 'stays' });       // (and is looked at again every hour)
             st.make = false; st.old = []; st.manual = false; st.delFor = null; st.refreshFails = 0; st.refreshNet = false; st.quietOff = null;
             await emptyState();
             setState('ready', null);
@@ -1153,6 +1156,32 @@ function start(opts) {
             st.leaving = false;
         }
         return undefined;
+    }
+
+    const dropBad = async () => { try { return await Bad.drop(keys, 'keep.json') >= 0; } catch (e) { return false; } };
+
+    /** Off, no usable Client ID: does the keys folder hold anything of a login? */
+    async function holds(r) {
+        if (!(await IO.realDir(keys))) return false;
+        const k = st.keep, clean = !r.why && plain(r.value) && r.value.v === 1;
+        if (!clean) { const ctl = await readControl(); if (ctl) k.applied = ctl; }      // the buttons pressed before are history, as in loadKeep()
+        return (clean ? !!(k.tok || k.pend || k.car || k.box || k.lost) : r.why !== 'missing') || (await IO.listFiles(keys, /^keep\.json\.bad/).catch(() => [])).length > 0;
+    }
+
+    /** «Отключить BMW» without a Client ID: everything of the login goes off this disk, and BMW is not asked (no request leaves in that state). -> it is gone */
+    async function forgetHere(n) {
+        const why = await keysTrouble();
+        if (why) {
+            if (seldom('dir:keys', MIN)) log.warn('cardata_dir', { name: 'keys', reason: why, msg: CMD });
+            return false;
+        }
+        const was = st.keep;
+        st.keep = Object.assign(emptyKeep(), { applied: Object.assign({}, was.applied, { disconnect_n: n }), lost_n: was.lost_n, calls: was.calls, codes: was.codes, refreshes: was.refreshes, rest: was.rest });
+        if (!(await saveKeep()) || !(await dropBad())) { st.keep = Object.assign({}, was); return false; }
+        st.kept = false;
+        await emptyState();
+        log.info('cardata_ctl', { kind: 'disconnect', n, result: 'ok', why: st.why });
+        return true;
     }
 
     /* ---------------- the work loop: the buttons, the code, the calls ---------------- */
@@ -1379,14 +1408,18 @@ function start(opts) {
      */
     async function offLoop(why, again) {
         let pulseAt = now() + pulseMs;
-        const history = async () => { const ctl = await readControl(); if (ctl) COUNTERS.forEach((n) => { if (ctl[n] > st.keep.applied[n]) st.keep.applied[n] = ctl[n]; }); };
+        const history = async () => {
+            const ctl = await readControl();
+            if (ctl && st.kept && ctl.disconnect_n > st.keep.applied.disconnect_n && !(await forgetHere(ctl.disconnect_n))) return;      // (tried again)
+            if (ctl) COUNTERS.forEach((n) => { if (ctl[n] > st.keep.applied[n]) st.keep.applied[n] = ctl[n]; });
+        };
         setState('off', why);
         await history();
         log.info('cardata_start', { version: VERSION, result: 'off', why });
         await sync(true);
         st.ready = true;
         while (!st.closed) {
-            await sleep(again ? Math.min(MIN, pulseMs) : pulseMs);
+            await sleep(again ? Math.min(MIN, pulseMs) : st.kept ? workMs : pulseMs);
             if (st.closed) break;
             if (again && await again()) { st.ready = false; return true; }
             await history();
@@ -1406,6 +1439,7 @@ function start(opts) {
             const r = await IO.readJsonEx(keepFile, KEEP_MAX);
             if (!r.why && plain(r.value) && r.value.v === 1) st.keep = cleanKeep(r.value);
             if (r.why === 'missing' || (!r.why && !st.keep.tok && !st.keep.lost)) await emptyState(); else await readState();
+            st.kept = await holds(r);
             await offLoop(clientId ? 'bad_id' : 'no_id', null);
             return;
         }
@@ -1429,6 +1463,7 @@ function start(opts) {
             k.cid = cid;
             if (!(await saveKeep())) later();
             setState('ready', 'changed');
+            await dropBad();
         } else if (k.tok) setState('on', null);
         else if (k.pend && k.pend.exp > t) { st.nextAsk = t + k.pend.every_s * 1000; setState('wait', null); }      // the same code goes on
         else if (k.pend) { k.pend = null; if (!(await saveKeep())) later(); setState(k.lost ? 'lost' : 'ready', k.lost ? null : 'expired'); }

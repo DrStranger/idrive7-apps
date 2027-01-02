@@ -21,12 +21,12 @@
  *   5. Bodies: an early answer waits for (and drops) the body, then the socket is reused; a declared body over the cap
  *      gets 413 and Connection: close at once.
  *   6. Limits: the car's token bucket and in-flight cap (429), the disk cap and RECV_MIN_FREE (507, /healthz 503),
- *      RECV_ON_FULL=prune (and a prune that throws gives the in-flight slot back, N2-1).
+ *      RECV_ON_FULL=prune, which deletes nothing any more.
  *   7. The failure limiter: 20 different wrong keys per address block it 15 min, a repeated stale key never does,
  *      the car's keys and the login page apart (10 wrong passwords block the login, not the car), the RIGHTMOST
  *      X-Forwarded-For only behind a trusted (private) proxy.
- *   8. App logs: stored, checks; the newest 400 kept, 60 MB, RECV_LOGS_DAYS (0.36.0): at each one, at the start and once a
- *      day, the oldest first, nothing else in the folder touched, the bytes counted right.
+ *   8. App logs: stored, checks; 60 MB and 2000 files a car, the oldest go when it is full, none for its age, whatever the clock says (0.50.0): at each one and at the
+ *      start, the oldest first, nothing else in the folder touched, the bytes counted right.
  *   9. Atomic writes: a write that dies before its rename leaves nothing; a cut-off body leaves nothing; at restart
  *      tmp/ is emptied, a missing summary is made again, trip.json rebuilt.
  *  10. The web page: behind the login page (303 /login?next=, a Basic header never read), the security headers, the
@@ -396,7 +396,7 @@ async function checkConfig() {
     await refuse(envFor(dir, { RECV_TZ: 'Mars/Olympus' }), /RECV_TZ/, 'a time zone that does not exist');
     await refuse(envFor(dir, { RECV_MAX_BYTES: '4G' }), /RECV_MAX_BYTES/, 'a number with a unit');
     await refuse(envFor(dir, { RECV_ON_FULL: 'delete' }), /RECV_ON_FULL/, 'an unknown choice');
-    for (const v of ['0', '366']) await refuse(envFor(dir, { RECV_LOGS_DAYS: v }), /RECV_LOGS_DAYS must be between 1 and 365/, 'RECV_LOGS_DAYS=' + v);
+    { const old = await R.start({ env: envFor(tmpDir(), { RECV_LOGS_DAYS: '0', RECV_ON_FULL: 'prune' }), over: { scrypt: SCRYPT_FAST }, sink: () => {} }); ok(old.cfg.logsDays === undefined, '1 RECV_LOGS_DAYS and RECV_ON_FULL=prune of an old .env stop no start and mean nothing any more'); await old.close(); }
     await refuse(envFor(dir, { RECV_TOKENS: 'car-1:short' }), /RECV_TOKENS/, 'a short RECV_TOKENS token');
     await refuse(envFor(dir, { RECV_DOMAIN: 'https://x.example.com/' }), /RECV_DOMAIN/, 'RECV_DOMAIN with a scheme');
     if (process.getuid && process.getuid() !== 0) {
@@ -632,7 +632,7 @@ async function checkPairing() {
     await formPost(srv4, '/cars/open');
     r = await pairReq(srv4, { car, key_sha256: shaHex('z'), app: '0.29.0' });
     const page = await get(srv4, '/cars');
-    ok(r.status === 403 && r.json.error === 'pairing_off' && /Сопряжение выключено/.test(page.text) && srv4.keys.windowLeft() === 0, '3 RECV_PAIR=off: 403 pairing_off, /cars says so', r.text);
+    ok(r.status === 403 && r.json.error === 'pairing_off' && /Подключение новых машин выключено/.test(page.text) && srv4.keys.windowLeft() === 0, '3 RECV_PAIR=off: 403 pairing_off, /cars says so', r.text);
     await srv4.close();
     NOW = T0;
 }
@@ -693,6 +693,7 @@ async function checkSegments() {
     await expect('X-Car-Id of another car', upload(srv, key, other), 403, 'wrong_car', 'later', '1800');
     await expect('X-Trip-Id with ../', upload(srv, key, s1, { 'x-trip-id': '../../keys' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Trip-Id with a slash', upload(srv, key, s1, { 'x-trip-id': '20261215/083000' }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
+    for (const own of ['prices', 'wheels', 'health', 'records']) await expect('X-Trip-Id ' + own + ' (a file of the car\'s own beside the reports)', upload(srv, key, s1, { 'x-trip-id': own }), 400, 'bad_header', 'never', undefined, 'x-trip-id');
     await expect('X-Car-Id with ..', upload(srv, key, s1, { 'x-car-id': '..' }), 400, 'bad_header', 'never', undefined, 'x-car-id');
     await expect('X-Seq 01', upload(srv, key, s1, { 'x-seq': '01' }), 400, 'bad_header', 'never', undefined, 'x-seq');
     await expect('X-Seq 1000000', upload(srv, key, s1, { 'x-seq': '1000000' }), 400, 'bad_header', 'never', undefined, 'x-seq');
@@ -856,46 +857,19 @@ async function checkLimits() {
     const hz = await request(srv, { path: '/healthz' });
     ok(d1.status === 507 && hz.status === 503 && hz.json.ok === false && Object.keys(hz.json).length === 1, '6 less than RECV_MIN_FREE on the disk: 507, /healthz 503 {"ok":false} (no details)', d1.status + ' ' + hz.status + ' ' + hz.text);
     await srv.close();
-    // prune: the cap fits about one and a half trips of one small segment
+    // RECV_ON_FULL=prune deleted the oldest trips by itself until 0.49: now it refuses, and the slot of each refused upload comes back
     const small = (trip, seq) => segment({ car: 'car-aaaaaa', trip, seq, tripMono0: MONO, mono0: MONO + seq * 60000, off: OFF, rows: 50 });
     srv = await startServer(tmpDir(), env);
     await upload(srv, TOK_A, small(tripName(1), 0));
     const one = srv.store.used;
     await srv.close();
     const dirP = tmpDir();
-    srv = await startServer(dirP, Object.assign({ RECV_ON_FULL: 'prune' }, env), { maxBytes: Math.floor(one * 1.5) });
-    const pA = await upload(srv, TOK_A, small(tripName(1), 0));
+    srv = await startServer(dirP, Object.assign({ RECV_ON_FULL: 'prune' }, env), { maxBytes: Math.floor(one * 0.9) });
+    const only = await upload(srv, TOK_A, small(tripName(1), 0)), rest = [];
     NOW += 600000;
-    const pB = await upload(srv, TOK_A, small(tripName(2), 0));
-    const pB1 = await upload(srv, TOK_A, small(tripName(2), 1));
+    for (let i = 0; i < 6; i++) rest.push(await upload(srv, TOK_A, small(tripName(2), i)));
     NOW = T0;
-    const trips = fs.readdirSync(path.join(dirP, 'cars', 'car-aaaaaa', 'trips'));
-    ok(pA.status === 201 && pB.status === 201 && pB1.status === 201 && trips.length === 1 && trips[0] === tripName(2) && LOGS.some((l) => /"ev":"pruned"/.test(l)),
-        '6 RECV_ON_FULL=prune: at the cap the oldest trip goes (never the one being written), the upload is taken', [pA.status, pB.status, pB1.status].join(',') + ' ' + trips.join(','));
-    const pB2 = await upload(srv, TOK_A, small(tripName(2), 2));
-    ok(pB2.status === 507, '6 ... and when only the trip being written is left: 507', pB2.status + ' ' + pB2.text);
-    ok(srv.store.used > one && srv.store.used < 3 * one && srv.store.list().length === 1, '6 ... the index and the byte count follow', srv.store.used + ' ' + one);
-    await srv.close();
-    // N2-1: prune that throws (the oldest trip's folder cannot be removed: EACCES after a copy made as root) gives the
-    // upload's in-flight slot back: 500 each time, never 429 after 4 of them, and taken again once the folder can go
-    const dirQ = tmpDir();
-    srv = await startServer(dirQ, Object.assign({ RECV_ON_FULL: 'prune' }, env), { maxBytes: Math.floor(one * 0.9) });
-    const q0 = await upload(srv, TOK_A, small(tripName(1), 0));
-    const realPrune = srv.store.prune;
-    let pruneThrows = 0;
-    srv.store.prune = function () { pruneThrows++; const e = new Error('EACCES: permission denied, rmdir'); e.code = 'EACCES'; return Promise.reject(e); };
-    NOW += 600000;
-    const qs = [];
-    for (let i = 0; i < 6; i++) qs.push(await upload(srv, TOK_A, small(tripName(2), 0)));
-    const qLogBody = zlib.gzipSync(Buffer.from('log'));
-    const qLog = await request(srv, { method: 'POST', path: '/api/v1/logs', body: qLogBody, headers: { authorization: 'Bearer ' + TOK_A, 'content-type': 'application/gzip',
-        'x-car-id': 'car-aaaaaa', 'x-log-name': 'cat_clusters.log', 'x-sha256': shaHex(qLogBody) } });
-    srv.store.prune = realPrune;
-    const qOk = await upload(srv, TOK_A, small(tripName(2), 0));
-    NOW = T0;
-    ok(q0.status === 201 && pruneThrows >= 6 && qs.every((r) => r.status === 500 && r.json && r.json.error === 'internal') && qLog.status !== 429 && qOk.status === 201,
-        '6 RECV_ON_FULL=prune with a prune that throws (N2-1): 500 each time, never 429 rate_limited (the slot comes back), stored once the old trip can go',
-        q0.status + ' ' + qs.map((r) => r.status + (r.json ? ':' + r.json.error : '')).join(',') + ' log ' + qLog.status + ' then ' + qOk.status);
+    ok(only.status === 201 && rest.every((r) => r.status === 507 && r.json.error === 'storage_full') && fs.readdirSync(path.join(dirP, 'cars', 'car-aaaaaa', 'trips')).join() === tripName(1), '6 RECV_ON_FULL=prune: 507 as with refuse, the trip that is there stays', rest.map((r) => r.status).join());
     await srv.close();
 }
 
@@ -907,9 +881,10 @@ async function checkLimiter() {
     const ping = (k, ip) => request(srv, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + k }, ip });
     const r20 = [];
     for (let i = 0; i < 20; i++) r20.push(await ping(newKey(), '10.5.5.5'));
-    const blocked = await ping(TOK, '10.5.5.5');
+    const blocked = await ping(newKey(), '10.5.5.5'), good = await ping(TOK, '10.5.5.5');
+    ok(good.status === 200, '7 ... the right key from that address goes on (0.50.0)', good.status);
     ok(r20.every((x) => x.status === 401) && blocked.status === 429 && blocked.json.error === 'too_many_failures' && blocked.json.retry === 'backoff' &&
-        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min, the right key too (429)', blocked.status + ' ' + blocked.headers['retry-after']);
+        Number(blocked.headers['retry-after']) > 890 && Number(blocked.headers['retry-after']) <= 900, '7 20 different wrong keys from one address: blocked 15 min (429)', blocked.status + ' ' + blocked.headers['retry-after']);
     const ui = await login(srv, { ip: '10.5.5.5' });
     ok(ui.r.status === 303 && ui.cookie, '7 the login page from that address still works (the car\'s keys and the login are counted apart)', ui.r.status);
     const otherIp = await ping(TOK, '10.7.7.7');
@@ -918,12 +893,12 @@ async function checkLimiter() {
     for (let i = 0; i < 40; i++) await ping(stale, '10.6.6.6');
     const after = await ping(TOK, '10.6.6.6');
     ok(after.status === 200, '7 one stale key asked 40 times (a car whose code ran out) is never a block', after.status);
-    const spoof = await ping(TOK, '10.5.5.5, 10.8.8.8');
-    const real = await ping(TOK, '1.2.3.4, 10.5.5.5');
-    ok(spoof.status === 200 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
+    const spoof = await ping(newKey(), '10.5.5.5, 10.8.8.8');
+    const real = await ping(newKey(), '1.2.3.4, 10.5.5.5');
+    ok(spoof.status === 401 && real.status === 429, '7 X-Forwarded-For: the rightmost entry counts (what our proxy added), the client\'s own entries do not', spoof.status + ' ' + real.status);
     NOW += 15 * 60000 + 1000;
-    const later = await ping(TOK, '10.5.5.5');
-    ok(later.status === 200, '7 15 min later the block is over', later.status);
+    const later = await ping(newKey(), '10.5.5.5');
+    ok(later.status === 401, '7 15 min later the block is over', later.status);
     NOW = T0;
     // the login page's own limiter (login.js): 10 different wrong passwords from one address block it, the car's API not
     for (let i = 0; i < 10; i++) {
@@ -942,7 +917,7 @@ async function checkLimiter() {
     // no trusted proxy: X-Forwarded-For is ignored
     const srv2 = await startServer(tmpDir(), { RECV_TOKENS: 'car-cccccc:' + TOK });
     for (let i = 0; i < 20; i++) await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.10.0.' + i });
-    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + TOK }, ip: '10.11.0.1' });
+    const direct = await request(srv2, { path: '/api/v1/ping', headers: { authorization: 'Bearer ' + newKey() }, ip: '10.11.0.1' });
     ok(direct.status === 429, '7 without RECV_TRUST_PROXY, X-Forwarded-For is ignored (all from the peer address)', direct.status);
     await srv2.close();
     ok(HL.isPrivate('172.18.0.2') && HL.isPrivate('::ffff:10.0.0.1') && HL.isPrivate('fd00::1') && !HL.isPrivate('8.8.8.8') && !HL.isPrivate('172.32.0.1'),
@@ -1005,35 +980,29 @@ async function checkLogs() {
     const other = ['notes.txt', '20200101T000000000Z_cat_clusters.log', 'x_20200101T000000000Z_a.gz', '20200101T0000Z_a.gz'];
     other.forEach((f) => fs.writeFileSync(path.join(ldir, f), 'mine'));
     fs.mkdirSync(path.join(ldir, '20200101T000000000Z_dir.gz'));
-    put(T0 - 30 * DAY - 1000, 'cat_clusters.log', 1000);
-    const month = put(T0 - 30 * DAY + 1000, 'maps.log', 1000);
-    const day0 = put(T0 - 29 * DAY + 1000, 'maps.log', 1000);
+    const aged = [put(T0 - 400 * DAY, 'cat_clusters.log', 1000), put(T0 - 30 * DAY - 1000, 'maps.log', 1000), put(T0 - 29 * DAY + 1000, 'maps.log', 1000)];
     let s = await startServer(dir);
-    ok(ls().join() === ['20200101T000000000Z_dir.gz', month, day0].join() && other.every((f) => fs.existsSync(path.join(ldir, f))) && counted(s), '8 at the start: a log over 30 days old goes; what is no log of the car\'s stays and is not counted', ls().join() + ' ' + s.store.used);
-    NOW += 23 * HOUR;
-    await s.store.sweepLogs();
-    const before = ls().length;
-    NOW += HOUR;
-    await s.store.sweepLogs();
-    ok(before === 3 && ls().length === 2 && ls()[1] === day0 && counted(s), '8 once a day: the next one, though the car sends nothing', before + ' ' + ls().join());
+    ok(ls().join() === ['20200101T000000000Z_dir.gz'].concat(aged).sort().join() && other.every((f) => fs.existsSync(path.join(ldir, f))) && counted(s), '8 at the start: no log goes for its age; what is no log of the car\'s stays and is not counted', ls().join() + ' ' + s.store.used);
+    await s.close();
+    NOW = T0 + 3650 * DAY;
+    s = await startServer(dir);
+    const ahead = ls().length;
+    await s.close();
     NOW = T0;
+    s = await startServer(dir);
+    ok(ahead === 4 && ls().length === 4, '8 a clock ten years ahead takes none of them', [ahead, ls().length]);
     fs.rmdirSync(path.join(ldir, '20200101T000000000Z_dir.gz'));
-    // 405 of them, then two more at once
-    fs.unlinkSync(path.join(ldir, day0));
-    for (let i = 0; i < 405; i++) put(T0 - DAY + i * 1000, i % 2 ? 'maps.log' : 'cat_clusters.log', 10 + i);
+    // 2005 of them, then two more at once
+    aged.forEach((f) => fs.unlinkSync(path.join(ldir, f)));
+    for (let i = 0; i < 2005; i++) put(T0 - DAY + i * 1000, i % 2 ? 'maps.log' : 'cat_clusters.log', 10 + i);
     const two = async (k) => { const h = (name) => ({ authorization: 'Bearer ' + k, 'content-type': 'application/gzip', 'x-car-id': CAR, 'x-sha256': shaHex(logGz), 'x-log-name': name }); return (await Promise.all(['cat_clusters.log', 'maps.log'].map((n) => request(s, { method: 'POST', path: '/api/v1/logs', headers: h(n), body: logGz })))).map((x) => x.status).join(); };
     let st = await two(key);
-    ok(st === '201,201' && ls().length === 400 && ls()[0] === stamp(T0 - DAY + 7000) + '_maps.log.gz' && ls().slice(-2).join() === [stamp(T0) + '_cat_clusters.log.gz', stamp(T0) + '_maps.log.gz'].join() && counted(s), '8 at most 400 of a car: the oldest go, the two that came stay', st + ' ' + ls().length + ' ' + ls()[0]);
+    ok(st === '201,201' && ls().length === 2000 && ls()[0] === stamp(T0 - DAY + 7000) + '_maps.log.gz' && ls().slice(-2).join() === [stamp(T0) + '_cat_clusters.log.gz', stamp(T0) + '_maps.log.gz'].join() && counted(s), '8 at most 2000 of a car: the oldest go, the two that came stay', st + ' ' + ls().length + ' ' + ls()[0]);
     ls().forEach((f) => fs.unlinkSync(path.join(ldir, f)));
     const big = [1, 2, 3, 4].map((i) => put(T0 - (10 - i) * HOUR, 'maps.log', 20 * 1024 * 1024));
     NOW += 1000;
     st = await two(key);
     ok(st === '201,201' && ls().length === 4 && ls().slice(0, 2).join() === big.slice(2).join() && counted(s) && s.store.used > 40 * 1024 * 1024, '8 at most 60 MB of a car: the oldest go', st + ' ' + ls().join());
-    await s.close();
-    // RECV_LOGS_DAYS
-    put(T0 - 3 * DAY, 'maps.log', 1000);
-    s = await startServer(dir, { RECV_LOGS_DAYS: '2' });
-    ok(ls().length === 4 && ls()[0] === big[2] && counted(s), '8 RECV_LOGS_DAYS=2: three days old goes', ls().join());
     await s.close();
     NOW = T0;
 }
@@ -1169,7 +1138,7 @@ async function checkPages() {
     ok(/<svg viewBox="0 0 332 332" class="gg"/.test(t) && /<svg viewBox="[^"]+" class="trk"/.test(t), '10 the G-G grid and the GPS track');
     ok(/href="https:\/\/www\.openstreetmap\.org\/\?mlat=48\.8583\d\d&amp;mlon=2\.2944\d\d#map=15\//.test(t) && /rel="noreferrer noopener"/.test(t), '10 «Открыть на OpenStreetMap» at the start point, no referrer');
     ok(t.indexOf('href="/t/' + CAR + '/' + trip + '.csv"') > 0 && t.indexOf('.csv?excel=1"') > 0 && t.indexOf('href="/t/' + CAR + '/' + trip + '.gpx"') > 0, '10 CSV, CSV for Excel, GPX links');
-    ok(/пропущены 2/.test(t) && /Часть сегментов записана до того/.test(t) && /4 \(|4 <span/.test(t), '10 the trip page says what is missing and that part of the time was filled in');
+    ok(/пропущены 2/.test(t) && /Часть записи сделана до того/.test(t) && /4 \(|4 <span/.test(t), '10 the trip page says what is missing and that part of the time was filled in');
     ok(/>08:30:00<\/text>/.test(t) && /text-anchor="end" font-size="11" fill="#555">08:35:00<\/text>/.test(t), '10 the x axis in local time (RECV_TZ), seconds on a short trip', (t.match(/>\d\d:\d\d(:\d\d)?<\/text>/g) || []).slice(0, 5).join(' '));
     ok(t.indexOf('<script') < 0, '10 no script on the trip page');
     for (const bad of ['/t/../../etc/passwd', '/t/' + CAR + '/..%2f..%2fkeys.json', '/t/CAR-X/' + trip, '/t/' + CAR + '/' + trip + '.json', '/t/' + CAR + '/' + trip + '/../../../keys.json',
@@ -1358,8 +1327,9 @@ async function checkPrivacy() {
 
 const HEAP_LIMIT_MB = 40;      // the child's whole old space (--max-old-space-size)
 const HEAP_PEAK_MB = 32;       // what the page, the CSVs and the GPX may use at most
-const HEAP_PAGE_LIMIT_MB = 16; // the trip page alone: the idle program is 8 MB of it (0.43.0; at 12 one run in three died), the page some 6; one that held the 180 summaries at once never got through (0 of 8)
-const HEAP_PAGE_TRIES = 3;     // 0.48.0: the idle program is 9 MB, and on a busy machine a run in ten dies of its garbage; the one that never got through still fails three times
+const HEAP_PAGE_LIMIT_MB = 20; // the trip page alone: the idle program is 9.4 MB of it, the page some 6. 16 until 0.50.0, where Node 24 took 5 of 8 runs and at 17 none, 0.49.0 the same; at 20 all of 8,
+                               // and none of 8 of a page that holds the 180 summaries at once
+const HEAP_PAGE_TRIES = 3;     // on a busy machine a run may die of its garbage; the one that never got through still fails three times
 
 async function checkMemory() {
     const dir = tmpDir();
@@ -1526,7 +1496,7 @@ const HELPER_BINDS = {
     tg: [['/data/tg', '/data/tg', false]],
     cardata: [['/data/cardata', '/data/cardata', false], ['/data/cardata/in', '/data/cardata/in', true], ['/keys', '/bmw-keys', false]],
 };
-const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
+const HELPER_KEYS = ['build', 'command', 'restart', 'depends_on', 'networks', 'environment', 'volumes', 'read_only', 'tmpfs', 'cap_drop', 'security_opt', 'mem_limit',
     'healthcheck', 'stop_grace_period', 'logging'];
 
 /** The problems of helper service h in compose c ([] when it is as §6.1 says). */
@@ -1535,7 +1505,7 @@ function helperProblems(c, h) {
     if (!s) return ['no service ' + h];
     const keys = Object.keys(s);
     const extra = keys.filter((k) => HELPER_KEYS.indexOf(k) < 0), missing = HELPER_KEYS.filter((k) => keys.indexOf(k) < 0);
-    if (extra.length) bad.push('keys not allowed: ' + extra.join(','));        // env_file, ports, expose, networks, privileged, ...
+    if (extra.length) bad.push('keys not allowed: ' + extra.join(','));        // env_file, ports, expose, privileged, ...
     if (missing.length) bad.push('keys missing: ' + missing.join(','));
     const sub = (k) => (s[k] ? s[k].sub.slice().sort().join('|') : '');
     const val = (k) => (s[k] ? s[k].value : '');
@@ -1543,6 +1513,7 @@ function helperProblems(c, h) {
     if (val('command') !== want.command) bad.push('command: ' + val('command'));
     if (val('restart') !== 'unless-stopped') bad.push('restart: ' + val('restart'));
     if (sub('depends_on') !== '- receiver') bad.push('depends_on: ' + sub('depends_on'));
+    if (sub('networks') !== '- helpers' || c.svc.receiver.networks) bad.push('networks: ' + sub('networks'));          // out of the receiver's reach, and it out of theirs
     if (sub('environment') !== want.env.slice().sort().join('|') || val('environment')) bad.push('environment: ' + sub('environment'));
     if (sub('volumes') !== want.volume.slice().sort().join('|') || val('volumes')) bad.push('volumes: ' + sub('volumes'));
     if (val('read_only') !== 'true') bad.push('read_only: ' + val('read_only'));
@@ -1590,7 +1561,7 @@ const WEB_COPIES = [
 const IGNORE_LIST = ['*', '!server/receiver.js', '!server/lib', '!server/cams', '!server/tg', '!server/cardata', '!shared', '!server/web', '!kit/runtime',
     '!apps/cat_clusters/app.json', '!apps/cat_clusters/NOTICE', '!apps/cat_clusters/panel/fonts',
     'shared/cluster_render_client.js',
-    'server/.env', 'server/.env.*', 'server/data', '**/dtc_db.pack', '**/diagnostic-full*.json', '**/ru.idx', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
+    'server/.env', 'server/.env.*', 'server/data', '**/.env', '**/.env.*', '**/keep.json*', '**/look.json', '**/*.bad', '**/dtc_db.pack', '**/diagnostic-full*.json', '**/ru.idx', '**/node_modules', 'server/web/dist', 'server/web/dev', 'server/web/*.md'];
 
 function checkDeployFiles() {
     const SRV = path.join(ROOT, 'server');
@@ -1602,7 +1573,7 @@ function checkDeployFiles() {
     const copies = imgPart.split('\n').filter((l) => /^COPY /.test(l));
     const webCopies = webPart.split('\n').filter((l) => /^COPY /.test(l));
     ok(/^ARG NODE_IMAGE=node:24-alpine$/m.test(df) && /^FROM \$\{NODE_IMAGE\} AS web$/m.test(webPart) && at > 0 && copies.join('\n') === IMAGE_COPIES.join('\n') &&
-        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /CMD \["node", "server\/receiver\.js"\]/.test(imgPart),
+        !copies.some((l) => /\sserver\/?\s|\s\.\s|\s\.\/?\s|\sshared\/?\s/.test(l + ' ')) && /^USER node$/m.test(imgPart) && /HEALTHCHECK[\s\S]*\/healthz/.test(imgPart) && /^CMD \["node", (?:"--[\w-]+=\d+", )*"server\/receiver\.js"\]$/m.test(imgPart),
         '15 Dockerfile: node:24-alpine (ARG NODE_IMAGE); the image\'s COPY lines: server/receiver.js, server/lib/, server/cams/, server/tg/, server/cardata/, shared/rec_format.js, shared/runs.js, shared/cams_pack.js, shared/faults_pack.js, shared/dash/ and the web page\'s dist/ from its build stage, never the whole server/ or shared/ folder (SEC1); USER node, HEALTHCHECK /healthz, the receiver by default',
         copies.join(' | '));
     ok(webCopies.join('\n') === WEB_COPIES.join('\n') && /^RUN npm ci /m.test(webPart) && /^RUN NODE_OPTIONS=--max-old-space-size=512 npm run build$/m.test(webPart) && !/NODE_ENV/.test(webPart) && /^ENV NODE_ENV=production$/m.test(imgPart),
@@ -1637,27 +1608,32 @@ function checkDeployFiles() {
         '15 Caddyfile: RECV_DOMAIN, RSA, Let\'s Encrypt only, the chain to ISRG Root X1, TLS 1.2 kept, 2 MB bodies, to receiver:8080');
     // a page of a paper from the phone app (lib/app_web.js: a PDF up to 15 MiB) has a matcher of its own; every other body keeps its 2 MB
     ok(/^\s*@paper_page path \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @paper_page \{\s*max_size 16MB\s*\}/.test(cfCode) &&
-        /^\s*@other_body not path \/racebox\/upload \/api\/app\/v1\/upload\/page$/m.test(cfCode) && /request_body @other_body \{\s*max_size 2MB\s*\}/.test(cfCode),
+        /^\s*@other_body not path \/racebox\/upload \/api\/app\/v1\/upload\/page \/data\/import$/m.test(cfCode) && /request_body @other_body \{\s*max_size 2MB\s*\}/.test(cfCode),
         '15 Caddyfile: a paper\'s page from the phone app may be 16 MB, that path alone; the others still 2 MB');
     const rdm = read('README.md');
     const nginx = (/```nginx\n([\s\S]*?)```/.exec(rdm) || [])[1] || '';
     // ... and an own nginx needs the same rule by hand; Caddy reads its file at its start only, so the update has one more step
-    ok(/^ {4}client_max_body_size 2m;$/m.test(nginx) && /location = \/api\/app\/v1\/upload\/page \{[^}]*client_max_body_size 16m;[^}]*access_log off;[^}]*proxy_pass http:\/\/127\.0\.0\.1:8080;[^}]*proxy_request_buffering off;[^}]*\}/.test(nginx) &&
+    ok(/^ {4}client_max_body_size 2m;$/m.test(nginx) && /^ {4}access_log off;.*$/m.test(nginx) && /^ {4}error_log \S+ crit;/m.test(nginx) && !/access_log (?!off)/.test(nginx) && /location = \/api\/app\/v1\/upload\/page \{[^}]*client_max_body_size 16m;[^}]*proxy_pass http:\/\/127\.0\.0\.1:8080;[^}]*proxy_request_buffering off;[^}]*\}/.test(nginx) &&
         /0\.40\.0[^\n]*`docker compose restart caddy`/.test(rdm),
-        '15 README: the nginx example has that path with 16 MB, out of its log, passed on unbuffered, 2 MB for the rest; the update to 0.40.0 names the restart of Caddy');
+        '15 README: the nginx example has that path with 16 MB, no address in any of its logs, passed on unbuffered, 2 MB for the rest; the update to 0.40.0 names the restart of Caddy');
     ok(/^\s*header Strict-Transport-Security "max-age=31536000"$/m.test(cfCode) && /^\s*add_header Strict-Transport-Security "max-age=31536000" always;$/m.test(nginx) && !/includeSubDomains/.test(cfCode + nginx),
         '15 HSTS (a year, no includeSubDomains) in the Caddyfile and in the README\'s nginx example too (SEC4)');
     // compose, service by service (not slices of the text: a service moved or added must not hide another's settings)
     const cyText = read('compose.yaml'), cpText = read('compose.proxy.yaml');
     const cy = composeOf(cyText), cp = composeOf(cpText);
-    ok(cy.order.join(',') === 'receiver,cams,tg,cardata,caddy' && cy.top.join(',') === 'name,services,volumes' && !cy.odd.length &&
-        cp.order.join(',') === 'receiver,cams,tg,cardata' && cp.top.join(',') === 'name,services' && !cp.odd.length,
+    ok(cy.order.join(',') === 'receiver,cams,tg,cardata,caddy' && cy.top.join(',') === 'name,services,networks,volumes' && !cy.odd.length &&
+        cp.order.join(',') === 'receiver,cams,tg,cardata' && cp.top.join(',') === 'name,services,networks' && !cp.odd.length,
         '15 compose.yaml: receiver, cams, tg, cardata, caddy; compose.proxy.yaml: receiver, cams, tg, cardata (each file read service by service)',
         cy.order.join(',') + ' / ' + cp.order.join(',') + (cy.odd.length + cp.odd.length ? ' odd: ' + cy.odd.concat(cp.odd).join(' | ') : ''));
     const caddyPart = cy.text.caddy || '', recvPart = cy.text.receiver || '';
     ok(/RECV_DOMAIN: \$\{RECV_DOMAIN:\?/.test(caddyPart) && !/^\s*env_file/m.test(caddyPart) && /"443:443"/.test(caddyPart) && /image: caddy:2-alpine/.test(caddyPart) &&
         cy.svc.caddy && cy.svc.caddy.environment && cy.svc.caddy.environment.sub.length === 1,
         '15 compose.yaml: Caddy gets RECV_DOMAIN (required) and nothing else of .env (R5)');
+    const cs = cy.svc.caddy || {}, cSub = (k) => (cs[k] ? cs[k].sub.join('|') : '');
+    ok(cs.read_only && cs.read_only.value === 'true' && cSub('cap_drop') === '- ALL' && cSub('cap_add') === '- NET_BIND_SERVICE' && cSub('security_opt') === '- no-new-privileges:true' && cs.mem_limit && cs.mem_limit.value === '256m' && !cs.networks,
+        '15 compose.yaml: Caddy is read-only, with no capability but the low ports\', with a bound of memory', caddyPart);
+    ok(/log default \{\s*format filter \{\s*wrap json\s*fields \{\s*request>uri delete\s*request>headers delete\s*\}/.test(cfCode) && !/^\s*log\s*(\{|$)/m.test(cfCode),
+        '15 Caddyfile: no access log, and its own messages without the address of the page and without headers');
     ok(['RECV_TG_TOKEN: ""', 'RECV_CLAUDE_KEY: ""', 'RECV_BMW_CLIENT_ID: ""'].every((l) => cy.svc.receiver.environment.sub.indexOf(l) >= 0 && cp.svc.receiver.environment.sub.indexOf(l) >= 0),
         '15 compose (both files): the receiver\'s environment sets RECV_TG_TOKEN, RECV_CLAUDE_KEY and RECV_BMW_CLIENT_ID empty: env_file .env never gives the bot\'s token, the Claude key or BMW\'s Client ID to the internet-facing process (review S-3)');
     ok(/context: \.\./.test(recvPart) && /dockerfile: server\/Dockerfile/.test(recvPart) && /env_file: \.env/.test(recvPart) && /RECV_TRUST_PROXY: "1"/.test(recvPart) &&
@@ -1719,19 +1695,20 @@ function checkDeployFiles() {
         /rsync/.test(rd) && /git pull/.test(rd) && /docker compose up -d/.test(rd), '15 README: «Быстрый старт», pairing, backup, update');
     // «Пароль» (0.34.0): the CLI without -u root (cap_drop ALL leaves root no rights, R034B-3), the login checked from
     // another device (from the server itself it may come from Docker's bridge: login_ip_private then means nothing),
-    // the page's «Нет доступа к файлам пароля» and the chown picked up without a restart (R034B-1)
+    // the page's «Сервер не может прочитать файл с паролем» and the chown picked up without a restart (R034B-1)
     const pwd = (rd.split('\n## Пароль\n')[1] || '').split('\n## ')[0];
     ok(/без `-u root`/.test(pwd) && /не с самого сервера/.test(pwd) && /172\.x\.0\.1`, и тогда строка `login_ip_private`/.test(pwd.replace(/\s+/g, ' ')) &&
-        /«Нет доступа к файлам пароля»/.test(pwd.replace(/\s+/g, ' ')) && /Перезапуск не нужен/.test(pwd) && /docker compose exec receiver node server\/lib\/passwd\.js/.test(pwd),
-        '15 README «Пароль»: passwd.js without -u root, the login checked not from the server itself (login_ip_private), «Нет доступа к файлам пароля» and a chown without a restart', pwd.length);
+        /«Сервер не может прочитать файл с паролем»/.test(pwd.replace(/\s+/g, ' ')) && /Перезапуск не нужен/.test(pwd) && /docker compose exec receiver node server\/lib\/passwd\.js/.test(pwd),
+        '15 README «Пароль»: passwd.js without -u root, the login checked not from the server itself (login_ip_private), «Сервер не может прочитать файл с паролем» and a chown without a restart', pwd.length);
     // the folders: made by the owner and given to uid 1000 at the start and at every update (else Docker makes them as root)
     const mk = 'mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys';
     const step4 = rd.slice(rd.indexOf('4. **'), rd.indexOf('5. **'));
     const update = rd.slice(rd.indexOf('**Обновление.**'), rd.indexOf('**Журнал сервера'));
     ok(step4.indexOf(mk) > 0 && update.indexOf(mk) > 0 && update.indexOf(mk) < update.indexOf('docker compose up -d --build') && cyText.indexOf(mk) > 0 && cpText.indexOf(mk) > 0,
         '15 README step 4, «Обновление» (before the build) and both compose files\' headers: ' + mk);
-    // the sentence the page, the log and the README say is one command
-    ok(read('lib/bmw_text.js').indexOf(mk) > 0 && read('cardata/main.js').indexOf(mk) > 0, '15 ... and the page of a helper that never answered and the helper\'s own log name the same command');
+    // the page names a part of README, that part has the command, and the helper's own log says the same
+    const rights = (rd.split('\n### Нет доступа к файлам\n')[1] || '').split('\n### ')[0];
+    ok(/README, раздел «Часть сервера не отвечает»/.test(read('lib/bmw_text.js')) && read('lib/bmw_text.js').indexOf(mk) < 0 && rights.indexOf(mk) > 0 && read('cardata/main.js').indexOf(mk) > 0, '15 ... and README «Нет доступа к файлам» and the helper\'s own log name the same command, no page does');
     const bmwPart = (rd.split('\n### Данные BMW\n')[1] || '').split('\n## ')[0];
     ok(/12\. \*\*Данные BMW\*\*/.test(rd) && /RECV_BMW_CLIENT_ID=ваш-client-id/.test(bmwPart) && /«CarData API» и «CarData Stream»/.test(bmwPart) && /`vehicle\.cabin\.door\.lock\.status`/.test(bmwPart) &&
         /currentLocation` не отмечайте/.test(bmwPart) && bmwPart.indexOf(mk) > 0 && /\*\*«Подключить BMW»\*\*/.test(bmwPart) && /«Отключить BMW»/.test(bmwPart) && /docker compose logs cardata/.test(bmwPart),
@@ -1810,6 +1787,7 @@ function checkDocker() {
         if (!okVols) bad.push('volumes ' + JSON.stringify(vols));
         if (s.read_only !== true || (s.cap_drop || []).join() !== 'ALL' || (s.security_opt || []).join() !== 'no-new-privileges:true') bad.push('read_only/cap_drop/security_opt');
         if (s.ports || s.expose || s.network_mode || s.privileged) bad.push('ports/expose/network_mode/privileged');
+        if (Object.keys(s.networks || {}).join() !== 'helpers' || 'helpers' in (c.services.receiver.networks || {})) bad.push('networks');
         if (!s.healthcheck || s.healthcheck.disable !== true) bad.push('healthcheck');
         if (JSON.stringify(s.command) !== HELPERS[h].command.replace(/, /g, ',')) bad.push('command ' + JSON.stringify(s.command));
         if (Number(s.mem_limit) !== parseInt(HELPERS[h].mem, 10) * 1024 * 1024) bad.push('mem_limit ' + s.mem_limit);
@@ -1884,6 +1862,7 @@ function checkDocker() {
     fs.writeFileSync(path.join(ctx, 'tools', 'fixtures', 'cams', 'x.json'), '{}');
     fs.writeFileSync(path.join(ctx, 'server', '.env'), 'RECV_UI_PASS=never-in-the-image\n');
     fs.writeFileSync(path.join(ctx, 'server', '.env.bak'), 'RECV_UI_PASS=never-in-the-image\n');
+    ['lib', 'cams', 'tg', 'cardata'].forEach((d) => { ['.env', '.env.old', 'look.json', 'keep.json', 'keep.json.bad', 'x.bad'].forEach((f) => fs.writeFileSync(path.join(ctx, 'server', d, f), 'never-in-the-image\n')); });
     fs.mkdirSync(path.join(ctx, 'server', 'data', 'tg', 'out'), { recursive: true });
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'keys.json'), '{}');
     fs.writeFileSync(path.join(ctx, 'server', 'data', 'tg', 'out', 'chat.json'), '{}');
@@ -1938,6 +1917,7 @@ function checkDocker() {
     if (r2) ok(r2.join(' ') === wantImg.join(' '), '15 the image (the classic builder, DOCKER_BUILDKIT=0): the same, no .env, no data/, no bmw-keys/ (SEC1)', bad(r2).join(' ') || r2.length + ' files');
     fs.unlinkSync(path.join(ctx, '.dockerignore'));
     fs.unlinkSync(path.join(ctx, 'server', 'Dockerfile.dockerignore'));
+    ['lib', 'cams', 'tg', 'cardata'].forEach((d) => { ['.env', '.env.old', 'look.json', 'keep.json', 'keep.json.bad', 'x.bad'].forEach((f) => fs.unlinkSync(path.join(ctx, 'server', d, f))); });          // (in a folder that goes in whole the ignore file alone keeps them out)
     const r3 = build(path.join(ctx, 'server', 'Dockerfile'), true, 'app', 'the Dockerfile with no ignore file');
     if (r3) {
         ok(wantImg.every((f) => r3.indexOf(f) >= 0) && !r3.some((f) => /\.env|\/data\/|bmw-keys|hud\.js|apps\/|tools\/|Dockerfile|\.md$/.test(f)) &&
@@ -2192,8 +2172,10 @@ async function checkLoginCore() {
         check('verify: NFC, a decomposed й set matches a composed one typed', comp !== deco && await P.verify(comp, hn));
 
         check('rules: 11 characters short', P.rules('a'.repeat(11), 'owner') === 'short');
-        check('rules: 12 characters fine', P.rules('a'.repeat(12), 'owner') === null);
-        check('rules: 256 fine, 257 long', P.rules('a'.repeat(256), 'owner') === null && P.rules('a'.repeat(257), 'owner') === 'long');
+        check('rules: 12 characters fine', P.rules('korova-lampa', 'owner') === null);
+        check('rules: what is tried first is refused', ['123456789012', 'password1234', 'aaaaaaaaaaaa', 'qwertyuiop12', 'P@ssw0rd2024!', '1q2w3e4r5t6y', 'abcabcabcabc', '\u043f\u0430\u0440\u043e\u043b\u044c123456', '210987654321'].every((p) => P.rules(p, 'owner') === 'weak'));
+        check('rules: a sentence, words, a random one pass', ['correct horse battery', 'kL9#vQ2x!mZp', 'made-up-pass-1234', '7391-4458-0263'].every((p) => P.rules(p, 'owner') === null));
+        check('rules: 256 fine, 257 long', P.rules('korova-l'.repeat(31) + 'ampa, 12', 'owner') === null && P.rules('a'.repeat(257), 'owner') === 'long');
         check('rules: same as the user refused', P.rules('owner-owner-1', 'owner-owner-1') === 'same_as_user');
         check('rules: control characters refused', P.rules('abcdefghijk\u0007l', 'owner') === 'control');
         check('rules: not a string', P.rules(undefined, 'owner') === 'not_text');
@@ -2461,7 +2443,7 @@ async function checkLoginCore() {
         check('unreadable (flow) past the grace: tick prunes nothing', auth.sessions.recs.size === 1);
         const w = await login(auth, { pass: PASS, ip: '198.51.100.71' });
         check('unreadable (flow) past the grace: the right password gets 401, the page says the files cannot be reached (not «повреждён»)',
-            w.r.status === 401 && w.r.view.msg === 'unreadable' && /^Нет доступа к файлам пароля/.test(L.msgText(w.r.view)), w.r.view.msg);
+            w.r.status === 401 && w.r.view.msg === 'unreadable' && /^Сервер не может прочитать файл с паролем/.test(L.msgText(w.r.view)), w.r.view.msg);
         await fsp.chmod(uf, 0o600);
         NOW += 2001;
         s = await auth.session(nm.sid + '=' + sid);
@@ -2508,7 +2490,7 @@ async function checkLoginCore() {
         const g = await auth.getLogin({ cookie: '', query: new URLSearchParams('') });
         SECRETS.add(g.view.csrf);
         check('data/auth unusable: the login page says the files cannot be reached, not «Пароль ещё не задан»',
-            g.status === 200 && g.view.msg === 'unreadable' && /^Нет доступа к файлам пароля/.test(L.msgText(g.view)) && !/не задан/.test(L.msgText(g.view)), g.view.msg);
+            g.status === 200 && g.view.msg === 'unreadable' && /^Сервер не может прочитать файл с паролем/.test(L.msgText(g.view)) && !/не задан/.test(L.msgText(g.view)), g.view.msg);
         let s = await auth.session(nm.sid + '=' + a.sid);
         check('data/auth unusable: an old session is not honoured, its cookie not cleared', !s.ok && s.state === 'none' && s.cookies.length === 0, s);
         NOW += 2001;
@@ -2568,7 +2550,7 @@ async function checkLoginCore() {
 
         const pc = S.parseCookies('a=1; __Host-cc_sid=abc; a=2;  b = 3 ; junk; =x');
         check('parseCookies: first of a name wins, spaces trimmed, junk skipped', pc.a === '1' && pc['__Host-cc_sid'] === 'abc' && pc.b === '3' && Object.keys(pc).length === 3, pc);
-        check('parseCookies: an over-long header gives nothing', Object.keys(S.parseCookies('a=' + 'x'.repeat(9000))).length === 0 && Object.keys(S.parseCookies(undefined)).length === 0);
+        check('parseCookies: ours are found behind 15 KB of another site\'s of the same domain', S.parseCookies('a=' + 'x'.repeat(15000) + '; cc_sid=' + 'y'.repeat(43)).cc_sid === 'y'.repeat(43) && Object.keys(S.parseCookies(undefined)).length === 0);
 
         check('deviceLabel', S.deviceLabel(UA_IPHONE) === 'iPhone · Safari' &&
             S.deviceLabel('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36') === 'Mac · Chrome' &&
@@ -2612,8 +2594,13 @@ async function checkLoginCore() {
         check('rotation: the old sid still works at +60 s and gets the same new id again, no second rotation',
             c.state === 'ok' && c.cookies.length === 1 && cookieVal(c.cookies, '__Host-cc_sid') === sid2 && c.rec.h === hRot && c.rec.pu === puRot, c.cookies);
         NOW += 61000;
-        check('rotation: the old sid is gone at +121 s', (await ss.check(m.sid, 5)).state === 'unknown');
         check('rotation: the new sid works', (await ss.check(sid2, 5)).state === 'ok');
+        const mG = await ss.mint({ gen: 5 });
+        NOW += 86400000 + 1;
+        const sidG = cookieVal((await ss.check(mG.sid, 5)).cookies, '__Host-cc_sid');
+        SECRETS.add(mG.sid); SECRETS.add(sidG);
+        NOW += 121000;
+        check('rotation: the old sid is gone at +121 s, and its session with it (0.50.0: a copy of the cookie)', (await ss.check(sidG, 5)).state === 'ok' && (await ss.check(mG.sid, 5)).state === 'unknown' && (await ss.check(sidG, 5)).state === 'unknown');
         // a restart inside the 120 s: the new process cannot make sid2 again, so the old id moves on to another id,
         // within the same 120 s (never longer), and only hashes reach sessions.json
         let rs1 = new S.Sessions(cfg, mkLog());
@@ -2637,7 +2624,7 @@ async function checkLoginCore() {
             c.state === 'ok' && rA && rB && rB !== rA && S.TOKEN_RE.test(rB) && cookieVal(again.cookies, '__Host-cc_sid') === rB && c.rec.pu === puR &&
             (await rs1.check(rB, 5)).state === 'ok' && rawR.indexOf(rB) < 0 && rawR.indexOf(S.sha256hex(rB)) >= 0, [rA === rB, c.rec.pu - puR]);
         NOW += 91000;
-        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(mR.sid, 5)).state === 'unknown' && (await rs1.check(rB, 5)).state === 'ok');
+        check('rotation across a restart: the old id is gone when the first 120 s end', (await rs1.check(rB, 5)).state === 'ok' && (await rs1.check(mR.sid, 5)).state === 'unknown');
         await rs1.drop(rB);
 
         // persistence
@@ -2851,7 +2838,75 @@ async function checkLoginCore() {
         let v4 = 0;
         for (let i = 1; i <= 25; i++) if (lw.take('192.0.2.' + (100 + i)) === 0) v4++;
         check('take: no wider bucket for IPv4', v4 === 25);
+        const night = (step, hours, ipOf) => { const end = T + hours * 3600000; let n = 0; for (let i = 0; T < end; i++, T += step) { const ip = ipOf(i); if (!lw.blocked(ip) && !lw.take(ip)) { n++; lw.fail(ip, 'owner', 'n' + i); } } return n; };
+        const wide1 = night(1500, 24, (i) => '2001:db8:dd:' + (i % 65536).toString(16) + '::1');
+        check('take: after 1000 wrong ones a day a /48 has one every 3 min, never none; another /48 goes on', wide1 > 1000 && wide1 < 1500 && lw.take('2001:db8:de:1::1') === 0, wide1);
+        T += 24 * 3600000;
+        check('take: the day after it has its 20 a minute again', night(1500, 0.1, (i) => '2001:db8:dd:' + i.toString(16) + '::1') >= 100);
         check('group: the /48 for IPv6, the address for IPv4', lw.group('2001:db8:aa:7::9') === '2001:db8:aa::/48' && lw.group('192.0.2.9') === '192.0.2.9');
+    }
+
+    /** What anybody can make the receiver write without a key (log.js PACED), and the car's limiter under a flood. */
+    function floodChecks() {
+        const out = [], log = Log.make((l) => out.push(JSON.parse(l))), real = Date.now, Auth = require(path.join(ROOT, 'server', 'lib', 'auth.js'));
+        let t = real();
+        Date.now = () => t;
+        try {
+            for (let i = 0; i < 1000; i++) { t += 10; log.warn('auth_failed', { ip: '198.51.100.7', kind: 'bearer' }); }
+            check('log: 1000 refusals of one address in 10 s are one line', out.length === 1 && out[0].ip === '198.51.100.7', out.length);
+            t += 60000; log.warn('auth_failed', { ip: '198.51.100.7', kind: 'bearer' });
+            check('log: a minute later the count of the others', out.length === 2 && out[1].n === 1000, out.slice(1));
+            for (let i = 0; i < 5000; i++) { t += 10; log.warn('auth_failed', { ip: '198.51.' + (i >> 8) + '.' + (i & 255), kind: 'app' }); }
+            check('log: 5000 addresses in 50 s are at most 30 lines', out.length <= 32, out.length);
+            log.info('segment', { car: 'car-a1b2c3' }); log.warn('login_failed', { ip: '198.51.100.7' }); log.warn('phone_pair', { ip: '198.51.100.7', result: 'closed' });
+            check('log: the other lines are written as before', out.filter((o) => o.ev === 'segment' || o.ev === 'login_failed').length === 2);
+        } finally { Date.now = real; }
+        // for hours: 30 new addresses a minute, and all that were there ask again
+        const every = global.setInterval, lines = [], when = [];
+        let tick = null;
+        global.setInterval = (f) => { tick = f; return { unref() {} }; };
+        Date.now = () => t;
+        try {
+            const l2 = Log.make((l) => { lines.push(JSON.parse(l)); when.push(t); });
+            for (let m = 0; m < 120; m++) {
+                for (let q = 0; q < 4; q++) {
+                    for (let i = 0; i < (m + 1) * 30; i++) l2.warn('auth_failed', { ip: '2001:db8:' + (i >> 8).toString(16) + ':' + (i & 255).toString(16) + '::1', kind: 'bearer' });
+                    t += 15000;
+                    if (tick) tick();
+                }
+            }
+            const told = lines.reduce((a, l) => a + (l.ev === 'refused_more' ? l.n : l.n || 0) + (l.n ? 0 : 1), 0), asked = 4 * 30 * 120 * 121 / 2;
+            let from = 0, most = 0;
+            when.forEach((x, i) => { while (x - when[from] >= 60000) from++; most = Math.max(most, i - from + 1); });
+            check('log: two hours of more and more addresses are at most 31 lines in any 60 s', when.length > 1000 && most <= 31, [when.length, most]);
+            check('log: ... new ones are still named, and the counts tell of all but the last minutes', lines.slice(-31).some((l) => l.ip && !l.n) && told > asked * 0.95 && told <= asked, [told, asked]);
+        } finally { Date.now = real; global.setInterval = every; }
+        const lim = new Auth.Limiter({ now: () => t, failWindowMs: 900000, failMax: 3, blockMs: 900000 });
+        ['a', 'b', 'c'].forEach((k) => lim.fail('car', '198.51.100.9', k));
+        const was = lim.blocked('car', '198.51.100.9');
+        for (let i = 0; i < 25000; i++) lim.fail('car', '10.' + (i >> 16) + '.' + ((i >> 8) & 255) + '.' + (i & 255), 'x');
+        check('the car\'s limiter: a flood of addresses does not let a blocked one in', was > 0 && lim.blocked('car', '198.51.100.9') === was && lim.map.size <= 10000, [was, lim.blocked('car', '198.51.100.9')]);
+    }
+
+    /** lib/bad_files.js: what is deleted goes out of the copies that broke; one in which it cannot be told stays, and none goes for its age. */
+    async function badFileChecks() {
+        const Bad = require(path.join(ROOT, 'server', 'lib', 'bad_files.js')), d = tmpDir(), f = (n) => path.join(d, n), there = () => fs.readdirSync(d).sort().join();
+        const rec = (id, word) => ({ id, paper: { word, items: [{ s: 'a } { "quoted" \\' }] } }), whole = JSON.stringify({ papers: [rec('1-1', 'one'), rec('1-12', 'two'), rec('2-1', 'three')] });
+        fs.writeFileSync(f('index.json'), whole); fs.writeFileSync(f('index.json.bad'), whole.slice(0, -2)); fs.writeFileSync(f('index.json.bad2'), 'nothing of it'); fs.writeFileSync(f('index.json.badly'), whole);
+        const n = await Bad.blank(d, 'index.json', 'id', ['1-1']), left = fs.readFileSync(f('index.json.bad'), 'utf8');
+        check('a broken copy: one record goes, the others and the length stay', n === 1 && left.length === whole.length - 2 && !/one/.test(left) && /two/.test(left) && /three/.test(left), left);
+        check('a broken copy: the rest can still be mended', (() => { try { return JSON.parse(left.replace(/\[ *,/, '[') + ']}').papers.length === 2; } catch (e) { return false; } })());
+        check('a broken copy: the file itself and one of another name are not touched', fs.readFileSync(f('index.json'), 'utf8') === whole && fs.readFileSync(f('index.json.badly'), 'utf8') === whole && fs.readFileSync(f('index.json.bad2'), 'utf8') === 'nothing of it');
+        fs.writeFileSync(f('index.json.bad3'), whole.slice(0, whole.indexOf('one') + 2));
+        await Bad.blank(d, 'index.json', 'id', ['1-1']);
+        check('a copy cut in the middle of that record: what is there of it goes', /^\{"papers":\[ +$/.test(fs.readFileSync(f('index.json.bad3'), 'utf8')));
+        const names = (await Bad.list(d, ['index.json'])).map((x) => path.basename(x)).join();
+        fs.writeFileSync(f('index.json.bad4'), '{"id":"1-1","x":[1,2');
+        const odd = await Bad.blank(d, 'index.json', 'id', ['1-1']);
+        check('a copy in which the record cannot be told from the rest stays as it is', odd === 0 && fs.readFileSync(f('index.json.bad4'), 'utf8') === '{"id":"1-1","x":[1,2' && names === 'index.json.bad,index.json.bad2,index.json.bad3' && Bad.old === undefined, [odd, names]);
+        await Bad.drop(d, 'index.json');
+        fs.writeFileSync(f('index.json.bad'), 'x');
+        check('all of them at once', await Bad.drop(d, 'index.json') === 1 && there() === 'index.json,index.json.badly' && await Bad.drop(path.join(d, 'none'), 'index.json') === 0);
     }
 
     async function queueChecks() {
@@ -3197,6 +3252,11 @@ async function checkLoginCore() {
         for (let i = 0; i < 8; i++) { NOW += 1000; await post(sa, spre, { ip: '198.51.100.' + (100 + i), pass: 'Storm-Wrong-' + i }); }
         check('storm: more than stormPerHour failures in an hour -> login_storm once, notified without an IP', count('login_storm') === st0 + 1 &&
             snotes.length === 1 && snotes[0].kind === 'storm' && snotes[0].n === 6 && JSON.stringify(snotes).indexOf('198.51') < 0, snotes);
+        for (let i = 0; i < 40; i++) { NOW += 120000; await post(sa, spre, { ip: '198.51.100.' + (100 + i % 20), pass: 'Storm-Again-' + i }); }
+        check('storm: the next hour is logged, the owner is told once a day', count('login_storm') === st0 + 2 && snotes.length === 1, [count('login_storm') - st0, snotes.length]);
+        NOW += DAY;
+        for (let i = 0; i < 20; i++) { NOW += 1000; await post(sa, spre, { ip: '203.0.113.7', user: '', pass: '' }); }
+        check('storm: empty and refused logins are no guesses, nobody is told', count('login_storm') === st0 + 2 && snotes.length === 1);
         check('storm: no global lock (a new address still logs in)', (await post(sa, spre, { ip: '198.51.100.200', pass: PASS })).status === 303);
 
         // nothing set / a bad file
@@ -3220,8 +3280,11 @@ async function checkLoginCore() {
         const ra2 = await mkAuth(rdir, {}, { scrypt: { N: 1024, r: 8, p: 2 } });
         const g0 = ra2.owner.gen();
         const rr = await login(ra2, { pass: PASS });
-        await sleep(50);
-        const jr = JSON.parse(await fsp.readFile(path.join(rdir, 'auth', 'owner.json'), 'utf8'));
+        let jr = null;                                                 // (written after the answer: a busy machine takes its time)
+        for (let i = 0; i < 200 && !(jr && jr.p === 2); i++) {
+            await sleep(50);
+            jr = JSON.parse(await fsp.readFile(path.join(rdir, 'auth', 'owner.json'), 'utf8'));
+        }
         SECRETS.add(jr.hash); SECRETS.add(jr.salt);
         check('rehash after a good login: p=2, same gen', rr.r.status === 303 && jr.p === 2 && jr.gen === g0 && jr.by === 'rehash');
         NOW += 2001;
@@ -3711,8 +3774,8 @@ async function checkLoginCore() {
             io.getuid = () => 0;
             rcode = await cli(['--stdin'], io);
         } finally { FHP.chown = realChown; }
-        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json',
-            rcode === 0 && chowns.length === 1 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
+        check('CLI as root: the new file is handed to the data folder\'s owner before it becomes owner.json, and so are its mark and the note of what else to close (0.50.0)',
+            rcode === 0 && chowns.length === 3 && chowns[0].uid === rst.uid && chowns[0].gid === rst.gid && chowns[0].there === false, [rcode, chowns]);
         io = cliIo({ stdin: stdinLine(NEWPASS + '\n'), env: { RECV_DATA: rdir } });
         const before2 = chowns.length;
         FHP.chown = function (uid, gid) { chowns.push({ uid, gid }); return realChown.call(this, uid, gid); };
@@ -3753,6 +3816,8 @@ async function checkLoginCore() {
         await ownerChecks();
         await sessionChecks();
         pureChecks();
+        floodChecks();
+        await badFileChecks();
         await queueChecks();
         await flowChecks();
         await raceChecks();
@@ -3841,9 +3906,9 @@ async function checkLoginHttp() {
         NOW += 2100;
         const ub = await open(srv, '/ui/api/app', u1.cookie);
         const ue = LOGS.slice(ul0).map((ln) => JSON.parse(ln)).filter((o) => o.ev === 'auth_open');
-        ok(ug.status === 200 && /Нет доступа к файлам пароля/.test(ug.text) && !/не задан/.test(ug.text) && up.status === 200 && uo.status === 401 && ul.r.status === 401 && !ul.cookie &&
+        ok(ug.status === 200 && /Сервер не может прочитать файл с паролем/.test(ug.text) && !/не задан/.test(ug.text) && up.status === 200 && uo.status === 401 && ul.r.status === 401 && !ul.cookie &&
             ub.status === 200 && ue.length === 2 && ue[0].reason === 'EACCES' && ue[1].result === 'ok',
-            '18 data/auth unusable at start: /login says «Нет доступа к файлам пароля», the car\'s ping 200, no session honoured, no login; a chown is picked up without a restart and the old session opens',
+            '18 data/auth unusable at start: /login says «Сервер не может прочитать файл с паролем», the car\'s ping 200, no session honoured, no login; a chown is picked up without a restart and the old session opens',
             [ug.status, up.status, uo.status, ul.r.status, ub.status, JSON.stringify(ue)].join(' '));
         await srv.close();
     } else info('18 data/auth unusable at start: skipped as root');
@@ -3963,8 +4028,8 @@ async function checkLoginHttp() {
     NOW += 60000;
     const old60 = await open(srv, '/', lr.cookie);
     NOW += 61000;
-    const old121 = await open(srv, '/', lr.cookie);
     const fresh = await open(srv, '/ui/api/app', '__Host-cc_sid=' + rot);
+    const old121 = await open(srv, '/', lr.cookie);
     ok(r.status === 200 && /^[A-Za-z0-9_-]{43}$/.test(String(rot)) && rot !== lr.sid && old60.status === 200 && old121.status === 303 && fresh.status === 200 && fresh.json.csrf === lr.csrf,
         '18 24 h after the login: a new id on the next answer; the old one still works 60 s later, not 121 s; the CSRF token the same', [r.status, old60.status, old121.status, fresh.status].join(' '));
     ok(sidOf(old60) === rot, '18 ... the answer to the old id 60 s later sets the new id again (review R034-1: the first answer may be lost)', String(sidOf(old60) === rot));

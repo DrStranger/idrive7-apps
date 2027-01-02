@@ -27,8 +27,8 @@ const DAY = 86400000;
 const NEWEST_DAYS = 14;         // an answer to no message is about the newest refuel, at most this old
 const COST_KM = 50;             // a kilometre has a price from this far on: the litres come in whole ones
 const ASK_UNTIL = 3;            // a refuel's message asks for the price while the car has fewer
-const KEEP = 500;               // records kept per car
-const FILE_KEEP = 50;           // answers looked at in the bridge's file
+const { KEEP } = Price;
+const FILE_KEEP = 500;          // answers looked at in the bridge's file
 const N_MAX = 1e15;             // n is the time in ms or a little more; no limit by the clock: it may have been set back
 const RE_RE = /^(fuel-[A-Za-z0-9-]{1,110}|price-\d{1,15})$/;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
@@ -98,6 +98,7 @@ function make(o) {
     const { cfg, log, rs, text } = o;
     let done = null;                    // the last answer done (prices_seen.json); null: not read yet
     let lost = false;                   // ... it was not there: the old answers in the file are no news
+    let told = null;                    // what the bridge knows of `done` (tg/in/prices.json)
     let tried = null;                   // the prices.json looked at last ...
     let open = false;                   // ... and something in it could not be done: the next sweep tries again
 
@@ -215,9 +216,9 @@ function make(o) {
             if (j) {
                 msg.rec = { n: a.n, id: hit.id, odo: f.odo, lo: f.lo, t: f.t, litres: r.litres, more: !!r.more, value: j.value, per: j.per, cur: j.cur, at: a.at };
                 const held = match(list, pool).get(f);
-                const next = Price.clean(list.filter((p) => p !== held && p.n !== a.n && p.id !== hit.id).concat([msg.rec])).slice(-KEEP);
+                const next = Price.clean(list.filter((p) => p !== held && p.n !== a.n && p.id !== hit.id).concat([msg.rec]));
                 await rs.savePrices(car, next);
-                all.set(car, next);
+                all.set(car, next.slice(-KEEP));
                 msg.cost = tankCost(r.tank, Price.perLitre(msg.rec));
             }
         }
@@ -250,6 +251,8 @@ function make(o) {
                     await rs.savePricesSeen(a.n);
                     done = a.n;
                 }
+                // (the bridge lets go of none that it does not know to be done)
+                if (done !== told) { await rs.tellPrices({ v: 1, seen: done }); told = done; }
             }
             open = lost = false;
         } catch (e) {

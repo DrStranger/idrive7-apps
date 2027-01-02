@@ -4,7 +4,7 @@
  *
  *   <id>.json             the draft: { v: 1, n, at, doc }. n: +1 at each change (two tabs: DASH.md «409»)
  *   <id>.sent.json        what the car gets: the very bytes that were checked at «Отправить»
- *   old/<id>.<rev>.json   what was sent before, the newest 20
+ *   old/<id>.<rev>.json   what was sent before, all of it: a dashboard has at most 999 revs
  *   index.json            { v: 1, asked, h, e, gone, sent }: what cannot be read off the files: when the car asked last, what it said it has,
  *                         the ids deleted here with their last rev, and of each sent file its sha, time and what the list says of it
  *
@@ -25,13 +25,16 @@
  * further than its own answer. No function here throws for a document; a disk that fails is { err: 'storage' }.
  */
 const fsp = require('fs').promises;
+const { O_RDONLY, O_NONBLOCK } = require('fs').constants;
 const path = require('path');
 const crypto = require('crypto');
+const Shape = require('./shape');
 const { CAR_RE } = require('./format');
 
+const FLAGS = O_RDONLY | (O_NONBLOCK || 0);       // (a pipe in the place of a file makes nobody wait)
 const ID_RE = /^u_[a-z0-9]{6}$/;
 const NOCAR = '_';                              // no car id: those begin with a letter or a digit
-const ALL_MAX = 30, SENT_MAX = 12, OLD_MAX = 20, REV_MAX = 999;
+const ALL_MAX = 30, SENT_MAX = 12, REV_MAX = 999;
 const GONE_MAX = 200, GONE_MS = 365 * 86400000;
 const DEPTH_MAX = 16, VALUES_MAX = 8192;        // the format's own: 5 deep, about 1,500 values with 64 elements
 const FILE_MAX = 256 * 1024;                    // a file of ours that is larger was not written by us
@@ -91,6 +94,19 @@ function about(doc) {
         thumb: typeof doc.thumb === 'string' && doc.thumb.length <= THUMB_MAX && THUMB_RE.test(doc.thumb) ? doc.thumb : null,
         need: Array.isArray(doc.need) ? doc.need.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_]{1,24}$/.test(x)).slice(0, 16) : []
     };
+}
+
+/** A draft's number goes up with every save, and one that is lost begins again at the seconds of the clock: an archive's may be no further up than this, so that there are always more. */
+const DRAFT_START = 1e12;
+const INDEX = Shape.obj({}, {
+    asked: Shape.opt(Shape.time), gone: Shape.dict(Shape.obj({}, { rev: Shape.whole(0, REV_MAX), at: Shape.time }), 10000), sent: Shape.dict(Shape.obj({ rev: Shape.whole(0, REV_MAX) }, { bytes: Shape.whole(0, FILE_MAX), at: Shape.time }), 10000)
+});
+/** Is this a file of ours (keep_fit.js)? what: 'index' | 'draft' | 'sent' | 'old', each as it is read back by loadCar(), loadDraft() and loadSent(). */
+function soundFile(what, v, id, rev) {
+    if (!isObj(v)) return false;
+    if (what === 'index') return v.v === 1 && INDEX(v);
+    if (what === 'draft') return isInt(v.n, 1, DRAFT_START) && isObj(v.doc) && !sane(v.doc) && (v.at === undefined || isInt(v.at, 1, 1e15));
+    return !sane(v) && v.id === id && isInt(v.rev, 1, REV_MAX) && (what !== 'old' || v.rev === rev);
 }
 
 class DashStore {
@@ -155,7 +171,7 @@ class DashStore {
     /** -> { buf, at } | { none: true } | { bad: true } (not a file of ours) ; rejects when the disk or the rights say no. */
     async read(file) {
         let fh = null;
-        try { fh = await fsp.open(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
+        try { fh = await fsp.open(file, FLAGS); } catch (e) { if (e.code === 'ENOENT') return { none: true }; throw e; }
         try {
             const st = await fh.stat();
             if (!st.isFile() || st.size > FILE_MAX) return { bad: true };
@@ -209,6 +225,14 @@ class DashStore {
         return need() ? this.serial(() => (need() ? this.load() : null)) : Promise.resolve();
     }
 
+    /** A broken file beside itself: <file>.broken, then .broken2, ...: over no older copy, for each may be all there is. */
+    async putAway(file) {
+        for (let n = 1; n < 100; n++) {
+            const to = file + '.broken' + (n > 1 ? n : '');
+            if (!(await fsp.lstat(to).then(() => true, (e) => e.code !== 'ENOENT'))) return void await fsp.rename(file, to).catch(() => {});
+        }
+    }
+
     async loadCar(car) {
         const c = this.blankCar(car), dir = path.join(this.dir, car);
         const files = new Set((await fsp.readdir(dir, { withFileTypes: true })).filter((d) => d.isFile()).map((d) => d.name));
@@ -218,7 +242,7 @@ class DashStore {
             try { ix = r.buf ? JSON.parse(r.buf.toString('utf8')) : null; } catch (e) { ix = null; }
             if (!isObj(ix) || ix.v !== 1) {
                 ix = null;
-                await fsp.rename(path.join(dir, 'index.json'), path.join(dir, 'index.json.broken')).catch(() => {});
+                await this.putAway(path.join(dir, 'index.json'));
                 this.log.error('dash_broken', { car, kind: 'index' });
             }
         }
@@ -236,15 +260,20 @@ class DashStore {
             const sent = files.has(id + '.sent.json') ? await this.loadSent(c, id, isObj(rec[id]) ? rec[id] : null) : null;
             const draft = await this.loadDraft(c, id, sent);
             if (draft) { c.items.set(id, { id, draft, sent }); continue; }
-            // neither the draft nor what was sent can be read: nothing is left to show or to send
-            if (files.has(id + '.sent.json')) await fsp.rename(this.file(car, id, 'sent'), this.file(car, id, 'sent') + '.broken').catch(() => {});
+            // neither the draft nor anything that was sent can be read: nothing is left to show or to send
+            if (files.has(id + '.sent.json')) await this.putAway(this.file(car, id, 'sent'));
             c.hurt.delete(id);
         }
         // sent once and now without a file: a delete that was cut off. What is left of it goes, and its rev is never given again
         for (const id of Object.keys(rec)) {
             if (!ID_RE.test(id) || !isObj(rec[id]) || !isInt(rec[id].rev, 1, REV_MAX) || files.has(id + '.sent.json')) continue;
             c.floor.set(id, Math.max(c.floor.get(id) || 0, rec[id].rev));
-            if (Array.from(files).some((f) => f.indexOf(id + '.') === 0)) continue;
+            if (Array.from(files).some((f) => f.indexOf(id + '.') === 0)) {
+                // (no delete: its files broke. What he sent before them is there)
+                const draft = await this.fromOld(c, id);
+                if (draft) { c.items.set(id, { id, draft, sent: null }); c.dirty = true; }
+                continue;
+            }
             await this.wipe(car, id).catch(() => {});
             c.gone.set(id, { rev: rec[id].rev, at: this.now() });
             c.dirty = true;
@@ -281,15 +310,27 @@ class DashStore {
             if (isObj(w) && isInt(w.n, 1, 1e15) && isObj(w.doc) && !sane(w.doc)) return this.draftOf(w.doc, w.n, isInt(w.at, 1, 1e15) ? w.at : r.at, JSON.stringify(w.doc));
         }
         if (!r.none) {
-            await fsp.rename(f, f + '.broken').catch(() => {});
+            await this.putAway(f);
             this.log.error('dash_broken', { car: c.car, kind: 'draft' });
         }
-        if (!sent || sent.lost) return null;
+        if (!sent || sent.lost) return this.fromOld(c, id);
         // no draft, but what was sent is whole: that is the draft. Its number is one no open tab can have
         const b = await this.read(this.file(c.car, id, 'sent')), doc = JSON.parse(b.buf.toString('utf8'));
+        return this.newDraft(c, id, doc, b.buf);
+    }
+    async newDraft(c, id, doc, text) {
         const n = Math.floor(this.now() / 1000), at = this.now();
-        await this.write(f, JSON.stringify({ v: 1, n, at, doc })).catch(() => {});
-        return this.draftOf(doc, n, at, b.buf);
+        await this.write(this.file(c.car, id), JSON.stringify({ v: 1, n, at, doc })).catch(() => {});
+        return this.draftOf(doc, n, at, text);
+    }
+    /** Neither its draft nor what was sent last can be read: the newest good one of those sent before is the draft, or null. */
+    async fromOld(c, id) {
+        const re = new RegExp('^' + id + '\\.(\\d{1,3})\\.json$'), list = await fsp.readdir(path.join(this.dir, c.car, 'old')).catch((e) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw e; });
+        for (const rev of list.map((f) => re.exec(f)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a)) {
+            const b = await this.read(this.oldFile(c.car, id, rev)), p = b.buf ? parse(b.buf.toString('utf8')) : {};
+            if (p.doc && p.doc.id === id) return this.newDraft(c, id, p.doc, b.buf);
+        }
+        return null;
     }
 
     /* ---------------- finding ---------------- */
@@ -426,7 +467,6 @@ class DashStore {
         d.sent = Object.assign(this.sentOf(p.doc, buf, sha256(buf)), { at: this.now() });
         c.hurt.delete(id);
         await this.persist(c);
-        for (const v of (await this.versions(c, id)).slice(OLD_MAX)) await fsp.unlink(this.oldFile(c.car, id, v.rev)).catch(() => {});
         return { rev };
     }
 
@@ -598,4 +638,4 @@ function parseHave(s) {
     return out;
 }
 
-module.exports = { DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, OLD_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };
+module.exports = { soundFile, DashStore, sane, parse, about, parseHave, cleanHave, ID_RE, NOCAR, ALL_MAX, SENT_MAX, REV_MAX, DEPTH_MAX, VALUES_MAX };

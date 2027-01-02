@@ -27,16 +27,42 @@ function headers(extra) {
     return Object.assign({}, SECURITY, extra || {});
 }
 
+const PIECE = 300000;            // (over 256 KB each goes back to the system as soon as it is sent: by musl itself, by glibc with MALLOC_MMAP_THRESHOLD_ in server/Dockerfile)
+/**
+ * JSON.stringify(v) as UTF-8, byte for byte, in pieces: the entries of its lists one after another. In one string the full list of papers, 10 MB, takes 40 MB beside them.
+ */
+function jsonPieces(v) {
+    const out = [], none = (x) => x === undefined || typeof x === 'function' || typeof x === 'symbol';
+    let s = '';
+    const put = (x) => { s += x; if (s.length >= PIECE) { out.push(Buffer.from(s)); s = ''; } };
+    const walk = (x, deep) => {
+        if (deep > 1 || !x || typeof x !== 'object' || typeof x.toJSON === 'function') return put(JSON.stringify(x));
+        if (Array.isArray(x)) {
+            put('[');
+            for (let i = 0; i < x.length; i++) { if (i) put(','); walk(none(x[i]) ? null : x[i], deep + 1); }
+            return put(']');
+        }
+        put('{');
+        Object.keys(x).filter((k) => !none(x[k])).forEach((k, i) => { put((i ? ',' : '') + JSON.stringify(k) + ':'); walk(x[k], deep + 1); });
+        put('}');
+    };
+    walk(v, 0);
+    if (s || !out.length) out.push(Buffer.from(s));
+    return out;
+}
+
 /** A JSON answer. Never throws; a second answer to the same request is dropped. */
 function sendJson(res, status, obj, extra) {
     try {
         if (res.headersSent || res.writableEnded) return;
-        const body = JSON.stringify(obj);
+        const body = jsonPieces(obj);
         res.writeHead(status, headers(Object.assign({
             'content-type': 'application/json; charset=utf-8',
-            'content-length': Buffer.byteLength(body)
+            'content-length': body.reduce((n, b) => n + b.length, 0)
         }, extra || {})));
-        res.end(body);
+        const last = body.pop();
+        body.forEach((b) => res.write(b));
+        res.end(last);
     } catch (e) { try { res.destroy(); } catch (e2) { /* gone */ } }
 }
 
@@ -126,13 +152,13 @@ function readBody(req, cap, onChunk, drop) {
 }
 
 /**
- * A body of at most cap bytes into the new file `file` ('wx', 0600), never held in memory: the request is read only as fast
+ * A body of at most cap bytes into the new file `file` ('wx', 0600), here by `until` (ms, or none), never held in memory: the request is read only as fast
  * as the disk writes (a page of a paper from the phone app, app_web.js).
  *   -> Promise of { bytes, head } (head: its first 16 bytes; on the disk, fsynced) | { over: true } (more than cap; reading
- *      stopped) | { aborted: true } (cut off on the way) | { io: code } (the file could not be made or written).
+ *      stopped) | { late: true } (past `until`; the same) | { aborted: true } (cut off on the way) | { io: code } (the file could not be made or written).
  * Never rejects. Anything but success leaves no file; the request is never destroyed here, the caller answers.
  */
-async function saveBody(req, file, cap) {
+async function saveBody(req, file, cap, until) {
     let fh = null, n = 0, out = null;
     const head = Buffer.alloc(16);
     try { fh = await fsp.open(file, 'wx', 0o600); } catch (e) { return { io: e.code || 'error' }; }
@@ -140,6 +166,7 @@ async function saveBody(req, file, cap) {
         // (destroyOnReturn: leaving the loop early must not take the socket along: the answer is still to be sent)
         for await (const d of req.iterator({ destroyOnReturn: false })) {
             if (n + d.length > cap) { out = { over: true }; break; }
+            if (until && Date.now() > until) { out = { late: true }; break; }
             if (n < 16) d.copy(head, n, 0, Math.min(d.length, 16 - n));
             n += d.length;
             try {
@@ -235,4 +262,4 @@ function sameOrigin(req, domain) {
     return yes;
 }
 
-module.exports = { SECURITY, headers, sendJson, apiError, sendHtml, redirect, readBody, saveBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };
+module.exports = { SECURITY, headers, jsonPieces, sendJson, apiError, sendHtml, redirect, readBody, saveBody, drain, closeAfter, isPrivate, clientIp, sameOrigin, formToken, appendCookie };

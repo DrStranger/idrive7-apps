@@ -19,7 +19,8 @@ Two processes of the same image (server/Dockerfile), sharing nothing but files:
 data/cams/
   in/settings.json      R  owner's overrides: { countries: { RS: { mode, mobile, fetch } }, sources: { id: bool }, accept: [{ source, cc, held }], refresh_n }
   in/manual.json        R  own records: { items: [{ id (12 hex), type, lat, lon, end_lat?, end_lon?, maxspeed, bearing, bidir, cc, unofficial, note, at }] }
-  in/marks.json         R  the car's marks and the owner's decisions (state pending | accepted | rejected | returned; rec; hide)
+  in/marks.json         R  the car's marks and the owner's decisions (state pending | accepted | rejected | returned; rec; hide, hide_at)
+                           (these three: one that cannot be read now refuses every change, a broken one is kept as <file>.bad: REPORTS.md)
   in/paid/<source>/*    O  camera files the owner licensed (written by hand: scp), read by the builder only ("File sources")
   tmp-r/                R  the receiver's tmp
   out/status.json       C  pulse (at, every 5 min, during a job too), job (the one running: key, since, try), jobs per source x country (last_try, last_ok,
@@ -30,13 +31,16 @@ data/cams/
                            big and pack_over are read back at a start, until the next publish (tail F5 of 18.12.2026), and
                            so is most of the rest: "What a restart keeps"
   out/summary.json      C  counts per country / type / source, freshness, the hidden cameras (for /cams)
-  out/marks_view.json   C  per pending mark: the country and the nearest camera of the base
+  out/marks_view.json   C  per pending mark (`<car>:<id>`: an id is unique for its car only): the country and the nearest camera of the base
   out/cc_grid.json      C  0.05-degree cells -> the country whose cameras are there ('*' when two): the page's country guess near borders
   out/db/<CC>.json.gz   C  the merged base of a country (model below)
   out/src/<source>/<CC>.json.gz   C  the last good normalised answer of a source for a country
   out/held/<source>/<CC>.json.gz  C  an answer held by the shrink guard
+  out/was/<source>/<CC>.json.gz   C  what the published base was made of, while a smaller answer of that source waits in src/ for a base of its own
   out/seen.json.gz      C  first_seen of every source id, per country
   out/packs/<set>-<serial>.json.gz, out/packs/current.json   C  the packs (5 newest per set) and their index
+  out/open/<CC>.json.gz   C  the base of a country without the bought ones, only where they have a record (0.49.0)
+  out/packs/open/<set>-<serial>.json.gz   C  the packs made of it; `open` in current.json is their index
   tmp-b/                C  the builder's tmp
 ```
 R: written by the receiver only; C: by the builder only; O: by the owner by hand (the receiver never reads or writes it). Files are written tmp -> fsync -> rename -> fsync of the folder
@@ -467,7 +471,8 @@ the car meets the camera first and never takes the section (a hide on it then hi
 below). The first section in their order that takes a point keeps it; the sections' starts and ends lie on the
 same grid, so a point meets only the sections near it (review B150-5: at the budget every point against every
 section of a country took minutes). An accepted «камеры нет»
-hides the record, and a point of paid sources only within 50 m of a hidden one (directions compatible) too: a paid
+hides the record (by its id and, for a source that is not bought, its place: when the feed numbers its rows anew the camera of that
+source at the place stays hidden, and the one that got the number is shown), and a point of paid sources only within 50 m of a hidden one (directions compatible) too: a paid
 file never brings back a camera the owner said is not there. Confidence: osm 0.6 (+0.1 edited within 2 years, +0.1 limit, +0.1 direction; at most 0.9),
 official 0.9 (0.7 when the file is older than a year), rs_toll 0.4, fi_vayla 0.5, file sources 0.7, own 1.0; +0.1 for each further
 independent source, at most 1.0. A camera gone from every source is gone from the base (own records stay).
@@ -478,13 +483,25 @@ independent source, at most 1.0. A camera gone from every source is gone from th
   with 0 where it had any (two mirrors said so: "OpenStreetMap" above) -> the new answer is held (`out/held/`), the old one
   stays in use. An answer that does not parse is refused (not held). A day list
   (`lifetimeH`: South Tyrol) is never held: each answer is the whole day's list, often empty (review D-8).
-- A country after merging under 80 % of its last published count (>= 20) -> its base and packs stay, a warning. Records
+- The same source against its best of the last 60 days (`jobs.<key>.best`): under 70 % of it (a feed that drains a little
+  each time) -> held. So is an answer of more than three times the last one and over 200 cameras more, and one where under half of the
+  last one's cameras are left, by their id within 2 km or by any camera within 100 m (`held.why`: slow, many, moved). His
+  «Принять новое» sets the best anew.
+- A feed's camera more than 5 km inside another of the countries is dropped, also a section that ends there or is over 300 km
+  (every feed but OpenStreetMap, which is asked by the country's area).
+- A country after merging under 80 % of its last published count (>= 20) -> its cameras stay, a warning. The base is built of what each source gave before (`out/was/`) and of his own
+  cameras and hides of now: these come and go at once while the rest waits. His own cameras are not counted. Records
   that expire (a day list's checks) are not counted. Not when a source of the published base went away (switched off, its
   files gone or too old): its cameras go with it. A source that came lifts no hold (it only adds; up to 0.37.0's review one
   SCDB camera in a country published the held drop by itself).
+- One of his own files (`in/settings.json`, `manual.json`, `marks.json`) that cannot be read or is broken is not an empty one (since 0.50.0): the builder
+  goes on with what it read of it last, and after a restart, when it knows nothing of it yet, builds nothing and leaves the packs as they are until it can be
+  read; one line `cams_in` in the log. A broken one that the receiver has put aside (`.bad`) is gone, and he begins anew.
 - A source that is on and was in the published base, but its cache cannot be read (a damaged disk, a bad restore): the
   country is held at any smaller count, also under 20, until the source's next answer.
-- /cams shows each held answer with «Принять новое»; the decision goes to `in/settings.json` `accept` and the builder
+- Before a pack is published it is read as the car reads it (`publish.readable`): a row out of the car's ranges is left out,
+  or it would refuse the whole pack; `pack_bad` and /cams say how many. No point off the earth gets into a base (`geo.okPt`).
+- /cams shows each held answer with «Принять новое» (a page opened before another answer came: `e_held_old`, look again); the decision goes to `in/settings.json` `accept` and the builder
   takes it at its next pass. The builder never lets a held answer through by itself.
 
 ## Schedule and network
@@ -498,7 +515,8 @@ fetched more often anyway), then waits for its next term; `jobs.<key>.again` cou
 would have waited a week: review OPS-1 of 19.12.2026). The first pass after a start takes what is older than its
 term or never fetched (unless tried within the hour); an OpenStreetMap job of a large country taken with 0 cameras counts
 as never fetched (Austria, 18.12.2026). When Serbia's window opens during a long pass, its job goes next. A change of
-`in/` rebuilds from the cache without the network, also between the tries (and pages) of a running job.
+`in/` rebuilds from the cache without the network, also between the tries (and pages) of a running job. A rebuild that
+failed (the disk full) is made again whole 5 minutes later; /cams says why (`build_err`).
 «Обновить сейчас» (`refresh_n`) fetches tier 1 and 2 at once. `RECV_CAMS=off`: no request at all, status says so (and
 keeps the rest: "What a restart keeps").
 
@@ -524,6 +542,7 @@ is made because of it: the first pass rebuilds every country from the caches, an
 | `warnings`, `rs_toll` | read back since 0.37.0 (0.36.0: gone from /cams and null in `summary.json` until Serbia's next answer, up to a day) | replaced by the next run of the toll sections; while `rs_toll` or Serbia (mode) is switched off /cams leaves its warnings out; with `rs_toll` off `summary.json` says null |
 | `files` | read back; since 0.37.0 with `crowd` (why POIbase stands back) | by the first pass's listing |
 | `big`, `pack_over` | read back (tail F5 of 18.12.2026) | by the next publish |
+| `pack_bad`, `build_err` | not read back: the first pass builds every country and finds the same again | by the next publish; by the next whole rebuild that gets to its end |
 | `country_rule` | read back | /cams shows it for 3 days |
 | `v`, `on`, `why`, `started`, `at`, `version`, `errors_dir`, `job`, `pass_at`, `next_expiry`, `serial` | this process's own, not read back: `pass_at` 0 is what makes the first pass rebuild all; a `job` found there is only logged (`cams_cut`); `serial` comes from `packs/current.json` (status.json's only when it is higher: "A lost or damaged file") | |
 
@@ -545,7 +564,7 @@ requests, never cameras: no smaller pack by itself, no lower serial, no pack tha
 | `packs/current.json` | made again from the newest whole pack of each set, with its number and ETag: nothing is published. The serial goes on from the highest of current.json's, status.json's and the files' numbers |
 | a pack that current.json names (gone, or of another size) | built again under a new number. The pack in use is never deleted, whatever numbers lie beside it |
 | a cache (`src/`) | the country is held ("The shrink guard") until the source's next answer |
-| a base (`db/`) | built again from the caches; while its country is held, every pack with that country stays as it is |
+| a base (`db/`) | built again from the caches; while its country is held, from `was/`, else every pack with that country stays as it is |
 
 Not covered: `status.json` and the base of a country held at that moment both lost (nothing says what was published: the
 new count goes out), and the owner's files in `in/` (without `settings.json` the defaults count).
@@ -564,9 +583,10 @@ when `net.parseCost` (the text twice, 64 B per object or array, 16 B per further
 under the container's 384 MB; 100 MB under the 160 MB of the measure above);
 the chunks of an answer are dropped before its parse. A feed's job takes at most 24 MiB over all its pages.
 
-`net.js`: https from core only (http://127.0.0.1 only in the tests), at most 3 redirects and only to https, strictly
+`net.js`: https from core only (http://127.0.0.1 only in the tests), at most 3 redirects, only to https and never to an address of this machine or
+its network, by number or by name (`bad_host`), strictly
 one request at a time, >= 10 s after the previous one, >= 60 s between two to the same host, gzip accepted, answers
-capped after unpacking (Overpass 24 MiB, the rest 16 MiB), time-outs (connect 20 s: DNS, TCP and TLS only, never the wait
+capped after unpacking (Overpass 24 MiB, a CSV feed 4 MiB, the rest 16 MiB), time-outs (connect 20 s: DNS, TCP and TLS only, never the wait
 for the answer's headers, which Overpass sends only when its query is done: 52 s and 24 s in the probe of 18.12.2026,
 when the builder gave up at 20 s with `connect_timeout`; Overpass 330 s, others 90 s for the whole answer),
 `User-Agent: catrec-cams/<version>`, nothing about the owner; `abort()` on stop.
@@ -635,6 +655,20 @@ rewritten only when its content (all but serial and built) changed, else the sam
 
 Sizes: synthetic rs 500 -> 7.7 KB, balkans 6 000 -> 84 KB, europe 60 000 -> 0.8 MiB (limits 8 KB, 96 KB, 1.5 MiB;
 any set at most 2 MiB); the fixtures' europe (179 rows) 5 KB.
+
+### Packs without the bought bases (0.49.0)
+
+The licence of a bought base (SCDB, POIbase: role `paid`) is the owner's, for his car. So the receiver gives the packs above only to a car marked «моя машина» (`data/mine.json`, set on
+`/cars`; every car known at the update to 0.49.0 has the mark, one paired later has not). Any other car gets the same sets made without those bases:
+
+- **How.** A country where a bought base has a record is merged a second time from all its other sources (`out/open/<CC>.json.gz`): a camera, a limit, a direction or a red light that only the
+  bought base knew is not there, and neither is its name in `lic` and `attr`. A set with such a country is built a second time into `out/packs/open/`; any other set is the same file for both.
+- **The marked car's packs know nothing of it.** They are made first, with their own numbers: the same bytes, serials and ETags as without this. The open packs have a count of their own (`open_serial`).
+- **Never the other one instead.** What cannot be read keeps the open pack there was. No open pack yet (the first minutes after the update, a builder of an older version): the car is
+  told that there is none yet (index without sets, 404 `none_yet`) and keeps what it has.
+- A car that loses or gets the mark has another ETag at its next check and takes the other pack.
+- The countries' shrink guard works on the sources and the base above; the open base has none of its own. `/cams` shows the marked car's packs.
+- Log: `publish_open`; `cams_state` with `name: open` for a lost file, which is made again.
 
 ## Serbia's toll sections (`rs_toll`)
 

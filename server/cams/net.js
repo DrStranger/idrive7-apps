@@ -1,7 +1,8 @@
 'use strict';
 /**
  * net.js - the camera builder's only way out to the network (server/CAMS.md "Network"):
- *  - https from core only (http://127.0.0.1 only when the tests allow it), at most 3 redirects and only to https;
+ *  - https from core only (http://127.0.0.1 only when the tests allow it), at most 3 redirects, only to https and never to
+ *    an address of this machine or its network, by number or by name ('bad_host': a feed never picks what is asked inside);
  *  - strictly one request at a time, at least 10 s after the previous one ended, at least 60 s between two requests to
  *    the same host;
  *  - gzip accepted, the answer capped after unpacking (Overpass 24 MiB, the rest 16 MiB: the builder's heap is 384 MB and
@@ -9,9 +10,11 @@
  *    TLS only, never the wait for the answer's headers; the whole answer 330 s for Overpass, 90 s for the rest);
  *  - User-Agent catrec-cams/<version>, nothing about the owner in any request;
  *  - abort(): the request on the wire is cut and the queued ones refused (the builder stops within docker's 15 s).
- * Errors reject with .code: 'bad_url', 'bad_scheme', 'redirects', 'too_big', 'timeout', 'connect_timeout', 'closing', an
+ * Errors reject with .code: 'bad_url', 'bad_scheme', 'bad_host', 'redirects', 'too_big', 'timeout', 'connect_timeout', 'closing', an
  * HTTP status is not an error (the caller decides), a socket error keeps its own code (ECONNRESET, ENOTFOUND...).
  */
+const dns = require('dns');
+const net = require('net');
 const http = require('http');
 const https = require('https');
 const zlib = require('zlib');
@@ -22,6 +25,28 @@ const CAP_OVERPASS = 24 * MiB;
 const CAP_OTHER = 16 * MiB;
 const GAP_ANY_MS = 10000;
 const GAP_HOST_MS = 60000;
+
+/** An address that is not on the open internet: this machine, its networks, link-local (a cloud's metadata), reserved ones. */
+function isPrivate(ip) {
+    const v = net.isIP(ip);
+    if (v === 4) {
+        const a = ip.split('.').map(Number);
+        return a[0] === 0 || a[0] === 10 || a[0] === 127 || a[0] >= 224 || (a[0] === 100 && a[1] >= 64 && a[1] <= 127) || (a[0] === 169 && a[1] === 254) || (a[0] === 172 && a[1] >= 16 && a[1] <= 31) ||
+            (a[0] === 192 && a[1] === 168) || (a[0] === 192 && a[1] === 0 && a[2] === 0) || (a[0] === 198 && (a[1] === 18 || a[1] === 19));
+    }
+    // of IPv6 only the global unicast 2000::/3 is out there; 2001:0::/32 and 2002::/16 carry an IPv4 address inside
+    return v !== 6 || !/^[23][0-9a-f]{3}:/i.test(ip) || /^2002:/i.test(ip) || /^2001:(0{0,4}):/i.test(ip);
+}
+
+/** dns.lookup for a redirect's host: an answer with a private address in it is no answer. */
+function lookupOut(name, opts, cb) {
+    const o = typeof opts === 'object' && opts ? opts : { family: opts };
+    dns.lookup(name, Object.assign({}, o, { all: true }), (e, list) => {
+        if (e) return cb(e);
+        if (!list.length || list.some((x) => isPrivate(x.address))) return cb(Object.assign(new Error('private address'), { code: 'bad_host' }));
+        return o.all ? cb(null, list) : cb(null, list[0].address, list[0].family);
+    });
+}
 
 function make(o) {
     const now = o.now;
@@ -45,6 +70,13 @@ function make(o) {
         throw Object.assign(new Error('only https'), { code: 'bad_scheme' });
     }
 
+    /** Where a redirect may lead: checkUrl's, less an address inside (a name is looked at again when it is resolved: lookupOut). */
+    function checkHop(u) {
+        const url = checkUrl(u), h = url.hostname.replace(/^\[|\]$/g, '');
+        if (url.protocol === 'https:' && (net.isIP(h) ? isPrivate(h) : h.indexOf('.') < 0 || /\.?(localhost|local|internal)\.?$/i.test(h))) throw Object.assign(new Error('bad host'), { code: 'bad_host' });
+        return url;
+    }
+
     /** One HTTP exchange, no redirects. -> { status, headers, buf } */
     function once(url, opts) {
         return new Promise((resolve, reject) => {
@@ -55,7 +87,7 @@ function make(o) {
             let done = false, total = null, conn = null;
             const fail = (code) => { if (!done) { done = true; live.delete(fail); clearTimeout(total); clearTimeout(conn); try { req.destroy(); } catch (e) { /* gone */ } reject(Object.assign(new Error(code), { code })); } };
             live.add(fail);
-            const req = lib.request(url, { method: opts.method || 'GET', headers, agent: false }, (res) => {
+            const req = lib.request(url, { method: opts.method || 'GET', headers, agent: false, lookup: opts.hop && url.protocol === 'https:' ? lookupOut : undefined }, (res) => {
                 clearTimeout(conn);
                 let stream = res;
                 const enc = String(res.headers['content-encoding'] || '').toLowerCase();
@@ -117,7 +149,8 @@ function make(o) {
                         if (hop >= 3) throw Object.assign(new Error('redirects'), { code: 'redirects' });
                         let next;
                         try { next = new URL(String(r.headers.location), url); } catch (e) { throw Object.assign(new Error('bad url'), { code: 'bad_url' }); }
-                        url = checkUrl(next.href);
+                        url = checkHop(next.href);
+                        o2.hop = true;
                         if (r.status === 303) { o2.method = 'GET'; o2.body = null; }
                         continue;
                     }
@@ -166,4 +199,4 @@ function host(u) {
     try { return new URL(u).host; } catch (e) { return ''; }
 }
 
-module.exports = { make, host, parseCost, parseBudget, GAP_ANY_MS, GAP_HOST_MS, CAP_OVERPASS, CAP_OTHER };
+module.exports = { make, isPrivate, lookupOut, host, parseCost, parseBudget, GAP_ANY_MS, GAP_HOST_MS, CAP_OVERPASS, CAP_OTHER };

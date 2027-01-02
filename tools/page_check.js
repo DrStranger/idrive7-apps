@@ -3443,7 +3443,11 @@ async function camsViews2(lang) {
     }
     const upAs = (o) => (w) => { if (w.rec) Object.assign(w.rec.v.up, o); };
     const PD = require(path.join(SHARED, 'page_dev.js')), devOn0 = PD.devOn;
-    const day = (ms) => { const d = new Date(ms + 180 * 60000); return ('0' + d.getUTCDate()).slice(-2) + '.' + ('0' + (d.getUTCMonth() + 1)).slice(-2); };
+    // a day as the page writes it (page_cams.js dateOf): with its year only when that is not this year's, and the days below may lie on the other side of a New Year
+    const day = (ms) => {
+        const d = new Date(ms + 180 * 60000), y = d.getUTCFullYear();
+        return ('0' + d.getUTCDate()).slice(-2) + '\\.' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + (y === new Date(now() + 180 * 60000).getUTCFullYear() ? '' : '\\.' + y);
+    };
     // A. the card, each row of the table (the first that applies)
     const CARD = [
         ['no service', null, null, R ? /^не запустились$/ : /^failed to start$/, 'amber'],
@@ -3550,7 +3554,7 @@ async function camsViews2(lang) {
         ['update: tls', dl({ state: 'wait', why: 'tls', up: 'tls' }), [R ? / · сертификат сервера не подошёл$/ : /certificate/]],
         ['update: due', dl({ state: 'due', up: 'idle' }), [R ? / · обновлю, когда будет связь$/ : /updating when there is a link/]],
         ['update: checked yesterday', dl({ state: 'ok', checked: now() - 30 * 3600000 }), [R ? / · проверена вчера$/ : / · checked yesterday$/]],
-        ['update: checked days ago', dl({ state: 'ok', checked: now() - 4 * 86400000 }), [R ? / · проверена \d\d\.\d\d$/ : / · checked on \d\d\.\d\d$/]],
+        ['update: checked days ago', dl({ state: 'ok', checked: now() - 4 * 86400000 }), [new RegExp((R ? ' · проверена ' : ' · checked on ') + day(now() - 4 * 86400000) + '$')]],
         ['update: wait a minute', dl({ canCheck: false }), [R ? /^только что проверял — через минуту$/ : /^checked a moment ago: in a minute$/], null, null, null, null, ['cams:check']],
         // the base's line
         ['the built-in base', (v) => { Object.assign(v.data, { src: 'base', set: '', serial: null, built: '2026-12-16T21:21:00Z', rows: 3372, countries: 9, ageDays: 2 }); },

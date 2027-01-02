@@ -24,6 +24,8 @@ A trip's view (`trips.js tripView`, from the receiver's in-memory index) is:
 
 - **final**: its last segment by seq says `final: true` (the car writes that at `end`, `sleep`, `provider`, `off`,
   `exit`) and no seq from 0 to the last is missing;
+- **a copy** (0.49.0; API.md «Two apps in one car»): another app of the car recorded the same drive longer. No report. One that had its report while it was alone loses it at the next sweep:
+  its rows leave the history and the tyres, the records are made anew, and what was told of it goes to `copies` in `index.json`, so the longer trip is not told of again;
 - **partial**: otherwise, once nothing came for `RECV_REPORT_WAIT_H` hours (default 6, 1-72): the car may have lost
   segments (its ring on the flash) or the last one never came.
 
@@ -51,9 +53,11 @@ done its file is corrected (`correctOthers`, no new calculation, no message). «
 new refuel is told at once, and no later report is corrected, for the rows come out the same.
 
 The sweep is a timer of the module: first after `cfg.reportFirstMs` (120 000 ms), then every `cfg.reportSweepMs`
-(60 000), at most `cfg.reportBatch` (3) trips per pass, one at a time. After the reports of an older `calc`, trips
+(60 000), one trip at a time. A pass ends after `cfg.reportWorkMs` (20 000) of work; while there are trips left the next one follows at once, else at the timer. After
+each trip it rests for half the time that trip took, 5 to 200 ms, so that the pages stay quick (`cfg.reportBatch`, none by default, still limits a pass by their number). After the reports of an older `calc`, trips
 that ended within the last day go first (their message is waiting), then the older ones, each group oldest first. A
-first start over old data catches up three trips a minute. The first pass waits so that the start stays light
+first start over old data, or an import, catches up some 350 trips a minute on a Mac (until 0.48.0 three trips a minute: 3000 took 17 hours). Meanwhile `counting` (how many are left) is in the
+answers of «Данные», «Рекорды», «Техсостояние» and a trip's report, and the pages say it. The first pass waits so that the start stays light
 (`receiver_check` §14 measures the heap of a child receiver in its first seconds; with the delay set to 0 it still
 passes, 21.5 MB peak against 21.2: the calculation streams). A report that failed (a disk error) is tried again after
 an hour, or when its basis changes.
@@ -189,7 +193,7 @@ is not counted: better twice than never. The reports keep what they say; only th
 
 **Another set of wheels** (0.37.0). A winter set, or a new tyre, set 0.2 lower would be «Шины ниже ... пора подкачать» or a
 puncture: the owner says so with «Сменил колёса» on «Состояние», and each wheel's habit starts anew.
-`reports/<car>/wheels.json`: `{ v: 1, marks: [{ at, set }], todo? }`, by place, the newest 40.
+`reports/<car>/wheels.json`: `{ v: 1, marks: [{ at, set }], todo? }`, by place, 200 at most: one more is refused, and the page says so.
 
 - `at` (ms) is the place in the history: a trip with `sort` >= `at` was driven on the other set. «Сейчас, после последней
   поездки»: the moment of the press; so a trip driven before it and sent later is still on the old set. «Перед поездкой ...»:
@@ -285,7 +289,7 @@ number, a currency or none, «за литр» or not, and nothing else in the me
 before.
 
 1. **The bridge** keeps Telegram's number of each message it sent (`mid` in `sent.json`), so it knows what a reply is about, and
-   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (the newest 50): `n` only grows (the last one + 1, at least the
+   appends `{ n, u, at, values, per, cur, re }` to `out/prices.json` (500, 50 before 0.50.0; only those that the receiver has done, `in/prices.json`, make room, and when none has, a new one is refused and he is told): `n` only grows (the last one + 1, at least the
    time in ms, so also when the file was lost), `values`: how the number may be read (`1.629` is 1629 or 1,629), `per`: `'l'` or null, `cur`
    or null, `at`: when he wrote it (Telegram's time, but not before the messages that were sent to him by then), `u`: the update it came in, `re`: the id of the `fuel-` or `price-` message replied to; null: no reply, or one to a
    trip's message or a summary; `fuel-unknown`: a reply to a message that it has no number of (sent before 0.37.0, or over 200 ago) and whose
@@ -305,7 +309,7 @@ before.
    examples of that currency's size, and what was known before stays.
 5. **The record** in `reports/<car>/prices.json`: `{ n, id, odo, lo, t, litres, more, value, per, cur, at }`: the refuel's place and time as in
    `tg_fuel`, its litres, the answer. The litres are looked at again at every sweep (`refresh`): the gauge was still climbing when the message
-   went, or a trip from before the pump came after the answer; what the answer said stays said. One per refuel: a later answer replaces it. The newest 500. Kept when the
+   went, or a trip from before the pump came after the answer; what the answer said stays said. One per refuel: a later answer replaces it. The newest 500, those before them by years (KEEP.md): a paper's row there has the price he had typed in it too, and gives it back when he deletes the paper. Kept when the
    trips go: nobody can type them again, so a file that cannot be read now is never written over, and a broken one is kept
    as `prices.json.bad`.
 
@@ -350,7 +354,7 @@ Only when something is wrong; no data, no warning (never «0 °C»). The constan
 
 `reports/<car>/records.json` is rebuilt from `index.json` at every report: the ten best 0-100 and 80-120 (`ok` only,
 the car's own first: `cmpRuns`) with their conditions, source and trips, the latest 20 runs, the highest speed, the largest lateral `g` (by magnitude), the
-hardest braking (`g_long` min), the longest trip (km). A trip deleted by `RECV_ON_FULL=prune` keeps its lines, marked
+hardest braking (`g_long` min), the longest trip (km). A trip that is not there any more (deleted by a server before 0.50.0 with `RECV_ON_FULL=prune`) keeps its lines, marked
 «поездка удалена» without a link. A report's `records` lists the kinds whose best `ok` run beats every earlier trip's
 in that order (so the first car's own time is a record over older estimates of the search). The pages mark the car's
 own times «машина».
@@ -373,29 +377,30 @@ are being counted after an update: «Сервер считает старые п
 
 ```
 data/reports/                          the receiver's alone (no other container mounts it)
-  <car>/index.json                     { v, trips: { <trip>: { basis, at, queued, tg_skip, sort, start, end, runs, ... } }, tg_sum?: { week: '20261214', month: '202611' } }
+  <car>/index.json                     { v, trips: { <trip>: { basis, at, queued, tg_skip, sort, start, end, runs, ... } }, tg_sum?: { week: '20261214', month: '202611' }, copies?: { <trip>: { basis, queued, tg_* } } }
   <car>/<trip>.json                    the report (below)
-  <car>/health.json                    the car's history (above): the newest 1000 trips; health.json.bad: the last broken one
+  <car>/health.json                    the car's history (above): the newest 1000 trips; those before them in health.<year>.json (KEEP.md); health.json.bad: a broken one
   <car>/wheels.json                    { v, marks: [{ at, set }], todo? }: the owner's «Сменил колёса» (above)
   <car>/records.json, tyres.json, state.json
-  <car>/prices.json                    { v, prices: [record] } what the owner paid (above); prices.json.bad: the last broken one
+  <car>/prices.json                    { v, prices: [record] } what the owner paid (above), the newest 500; those before them in prices.<year>.json (KEEP.md); prices.json.bad: a broken one
   bmw_said.json                        { v, lock, open: { key, at } | null, lost_n, lost_at, sent }: what Telegram was told last of BMW's data (CARDATA.md «The warnings»)
   prices_seen.json                     { v, n } the last answer of out/prices.json that was done
   tmp/                                 tmp of EVERY file the receiver writes here, in data/papers and in data/tg
 data/papers/                           the receiver's alone: index.json, files/ (PAPERS.md «Files»); uploads.json: the papers of the phone app that were handed to the bridge
 data/tg/                               mounted read-write into the tg container
-  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, test_n }
+  in/control.json                      R  { bind: { code_sha256, exp, n }, unbind_n, unbind_why?, test_n }; unbind_why 'closed': by passwd.js (logins.js), not by «Отвязать»
   in/answers.json                      R  { v, at, status, last, help }
-  in/papers.json                       R  { v, seen, gone } which papers the receiver has, which the owner deleted
+  in/papers.json                       R  { v, seen, gone, kept? } which papers the receiver has, which the owner deleted, which could not be read and lie in papers/unread
+  in/prices.json                       R  { v, seen } the last of out/prices.json that is done
   in/up/<id>-<i>.<jpg|pdf>, <id>.json  R  a paper sent from the phone app: its pages, then the manifest { v, id, at, note, pages } (APP.md, PAPERS.md «From the app»);
                                           the bridge reads it and deletes nothing there, the receiver removes it once the bridge's job has the pages
   queue/<id>.json                      R creates, T deletes   { id, kind: 'trip' | 'fuel' | 'sum' | 'test' | 'bmw' | ..., text, silent, created }
-  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, papers }
+  out/status.json                      T  { v, on, why (null | 'connecting' | 'no_token' | 'bad_token'), bot, at, last_ok, last_err, chat (bool), sent_n, failed_n, burned_n, conflict (when the last 409 came | null), papers }
   out/chat.json                        T  { chat_id | null, bound_at, bind_n }
-  out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid? }] } the last 200; mid: Telegram's number of the message
-  out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 50 (above)
+  out/sent.json                        T  { v, sent: [{ id, at, ok, code?, mid?, w? }] } the last 200; mid: Telegram's number of the message, w: of which bot and chat
+  out/prices.json                      T  { v, prices: [{ n, at, values, per, cur, re }] } the owner's prices, the newest 500 (above)
   out/papers.json, out/papers/         T  what was read of his photos, and the photos (PAPERS.md); papers.json.bad: the last list that could not be read
-  out/state.json                       T  { offset, applied: { bind_n, unbind_n, test_n }, fails_n, fails_for }
+  out/state.json                       T  { offset, heard, bot, old, applied: { bind_n, unbind_n, test_n, forget_n }, fails_n, fails_for, fails: { <mark of a chat>: n }, bye }
   tmp-n/                               T's tmp
 ```
 
@@ -404,6 +409,12 @@ the receiver never writes `tg/out`, the bridge never writes `tg/in` (`report_che
 folder at 0500). That holds for `tg/in/up` too: a page of the phone app's paper is streamed into `reports/tmp` and renamed
 into `in/up`, the bridge copies it into its own `out/papers` and leaves the original alone (§10 has the bridge read such a
 paper with `in/` and `in/up` at 0500, and the receiver take one with `out/` at 0500).
+
+**What cannot be read is never written over** (0.50.0, `report_io.js readOwn`; `tools/unread_check.js`). A file of his that is about to be changed (`reports/`, `papers/`,
+`faults/`, `cams/in/`) is read by one reader: missing is empty; an errno, a link or one that is too long refuses the change (the car's index: its trips wait, the other cars' go on); a
+broken one is renamed to `<file>.bad`, or `.bad2` ... `.bad99` when that is taken (no earlier copy is replaced), with one line `file_broken { name }`. An index that could not be
+written stays marked and goes to the disk at the next sweep. A broken `reports/<car>/index.json` is made again from the trips that are on the server: a report whose trip is gone
+stays on the disk, but the records no longer count it. The bridge does the same with its own `state.json`, `sent.json` and `prices.json`.
 
 **The bridge is not trusted with the receiver's files** (`report_io.js`). The tg container runs as the same uid with
 `data/tg` writable, so it could put a link, a FIFO or a huge file where the receiver works. So: the receiver's tmp is
@@ -541,7 +552,7 @@ Once each: `tg_sum` in `index.json` keeps the last key of each kind; it is writt
 the file, or `sent.json`. One that expired in the queue is not told again: the next one comes. So the update itself sends at
 most the last week's and the last month's, once their trips are counted again.
 
-Since 0.34.0 the receiver also queues a note of each new login to the site and of a login storm (receiver.js
+Since 0.34.0 the receiver also queues a note of each new login to the site and, at most once a day, of a login storm (receiver.js
 `noteMaker`, README «Пароль»), under the same conditions (the bridge on, a chat bound): «Вход на сайт: iPhone · Safari,
 19.12 в 03:15. …», the device label and the time, never an address. Their ids are `auth-login-<ms>-<hex>` and
 `auth-storm-<ms>-<hex>` (since 0.34.1; the queue takes `trip-`, `fuel-`, `price-`, `paper-`, `sum-`, `test-`, `auth-` and, since 0.41.0, `bmw-`), so «Telegram» lists them as
@@ -571,29 +582,42 @@ No trip yet: «Пока нет поездок».
 - A report whose message was skipped as `bridge_off` gets it after all once the bridge is on and a chat is bound, while
   the trip is younger than a day (each sweep looks; quietly while there is no chat).
 - With a token: `getMe` (the bot's name for the page), then `getUpdates` long polling (`timeout` 50 s, messages only,
-  the offset in `state.json`, saved before the batch is handled) and, every 5 s, the queue in name order.
+  the offset in `state.json`, saved before the batch is handled; at most 20 at once (100 while a broken `chat.json` keeps everything unconfirmed, below), and when the answer is still over 4 MiB, half as many, down to
+  one, which is then passed over with a log line: a stranger's long messages must not hide the owner's) and, every 5 s, the queue in name order.
 - Its pulse: `status.json` `at` every 5 min; `/tg` says «Мост Telegram не отвечает с …» once it is 15 min old.
+- The next offset is the last `update_id` of the batch + 1, **also when that is lower**: after a week of silence Telegram may number the updates anew.
+  Two days without an update (`heard`; Telegram keeps them for one) and the bridge asks with offset 0.
+- **Numbers of messages** count for one bot and one chat only. `w` beside each number kept is the first 16 characters of the sha256 of the bot's id (it stands before the colon of the token) and the chat's; a
+  number with another `w` is not looked at. `old` in `state.json`: the `w` of the numbers written before 0.50.0. Another bot's token (`bot`): offset 0.
 - `/start <code>` from any chat (also «1234 5678» as the page shows it): the sha256 of the code against
-  `control.json`'s, not expired, not used (`applied.bind_n`), fewer than 5 wrong tries for this `bind.n`. Right: the
+  `control.json`'s, not expired, not used (`applied.bind_n`), fewer than 5 wrong tries of this chat and 300 of all chats for this `bind.n`. Right: the
   chat goes to `chat.json`, «Готово. Сюда будут приходить отчёты о поездках. Команды: /status, /last.». Wrong: a short
-  answer, at most 4 times; the 5th burns the code (`status.burned_n`), then silence until a new code.
+  answer, at most 4 times; the 5th burns the code for that chat, then silence until a new code; the 300th of all burns it for everybody (`status.burned_n`).
+- **Private chats only** (0.50.0): any member of a group could command. The right code sent in a group binds nothing and is burned (all there have seen it), with a word why. A group bound earlier still gets the
+  reports, also after it became a supergroup (400 with `migrate_to_chat_id`); its commands, photos and prices get a word why not, and «Telegram» on the site says so.
 - From the bound chat: `/status`, `/last`, `/help` from `answers.json`; a price goes to `prices.json` (above) without an
   answer of its own; a photo, a file and a reply to a paper's message go to `papers.js` (before the price, PAPERS.md); a video, a voice message, an audio
   file: «Видео и голос не читаю. Чек пришлите фото, поправку напишите текстом»; a sticker, a location, a service message: nothing; any other text: help. Any other chat: no answer
   at all.
-- `unbind_n` grew: `chat.json {chat_id: null}`; queued messages wait (and expire after 24 h).
+- `chat.json` that cannot be read, or is broken, at a start (0.50.0): the bridge does nothing and says so in the log once a minute (`tg_file`); not one update is confirmed to
+  Telegram, which keeps them for a day. It goes on by itself once the file can be read. A broken one he lets go of on the site: «Отвязать» or a new code; it is kept as `chat.json.bad`, and
+  what he wrote meanwhile is taken as his once he is bound again (not after a restart in between).
+- `unbind_n` grew: `chat.json {chat_id: null}`, applied only once that is written (tried at each look at `control.json`, nothing but its farewell is sent meanwhile); queued messages wait (and expire after 24 h).
+- A chat that is out, unbound or replaced by another one, is told so (0.50.0): first the notes about logins (`auth-*`) that wait in the queue, then that
+  it is out. The change itself does not wait: what is still to be said is `bye` in `state.json` (the last 5 chats, a note at most 1000 letters), tried again for a day, dropped when
+  Telegram answers 400 or 403. The same chat bound once more hears nothing of it. A binding that cannot be written to `chat.json` is refused, and the farewell taken back.
 - Sending: `sendMessage` with `link_preview_options: {is_disabled: true}` (else Telegram itself would fetch the trip
   page's address), `disable_notification` from `silent`.
 
 | answer | what the bridge does |
 |---|---|
-| 200 ok | `sent.json` `ok: true`, then the queue file is deleted |
+| 200 ok | `sent.json` `ok: true`, then the queue file is deleted; one that cannot be deleted is not sent again |
 | 429 | waits `parameters.retry_after` (at most an hour), then the same message again |
 | 5xx, network, timeout | pauses 5 s, doubling to 10 min; the file stays |
 | 400 | refused: the file deleted, `sent.json` `ok: false, code: 400`, `failed_n` |
-| 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` |
+| 403 (blocked by the user) | as 400, and `status.last_err = 'blocked'` until a message is delivered or the chat changes; never for another chat than the bound one |
 | 401 | `on: false, why: 'bad_token'`; every request stops for an hour, then `getMe` again |
-| 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses |
+| 409 on `getUpdates` | `deleteWebhook` once, then 60 s pauses; again within 10 min: `status.conflict`, and «Telegram» says for an hour that another program reads the bot's messages |
 | a message over 24 h old in the queue; one of BMW's two warnings (`bmw-lock-…`, `bmw-open-…`) over 1 h old | refused `expired`, not sent (a refuel's is queued again, see above) |
 
 The token lives in the bridge's memory only: it is in the request path (`/bot<token>/<method>`) and nowhere else; a
@@ -606,7 +630,7 @@ One JSON line per event (`lib/log.js`), the modules' own field names added with 
 `report_runs` (a warning: car, trip, seq of the first segment whose meta.runs was refused, n of them, why
 `meta_runs`), `report_health` (a warning: car, why, n of the rows made again), `report_queue` (car, trip, kind: `fuel`, `sum-week`, `sum-month`, none for a trip's; result, why, silent, removed_n), `report_price` (car, trip, n, result `saved`, `not_a_price`, `no_refuel` or `error`; never the money), `report_sweep`, `report_dir` (with «на сервере: sudo chown -R 1000:1000 data»),
 `report_papers` (PAPERS.md «Logs»), `bmw_action`, `bmw_warn`, `bmw_file` (CARDATA.md «Logs»), `tg_action` (kind, n), `wheels` (car, kind `now`, `before` or `undo`, result, n of the marks). Bridge: `tg_start`, `tg_on`, `tg_api` (method, status, code, ms), `tg_bind` (result, n),
-`tg_unbind`, `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
+`tg_unbind`, `tg_bye` (result), `tg_conflict` (another program with the token), `tg_cmd` (kind; `price`, `paper`: one came, not which; `other`: a video or a voice), `tg_paper` (PAPERS.md «Logs»), `tg_send` (kind, result, status), `tg_dir`, `tg_file`, `tg_tone` (n: the server's own examples of a tone, VOICE.md).
 
 ## Tests
 

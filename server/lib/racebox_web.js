@@ -22,7 +22,7 @@
  *   racebox/<car>/<id>/summary.json   { v, series (1 s min/max of speed and G, svg.Fold), track (<= 4000 points), stats }
  *   racebox/<car>/<id>/match.json     { v, at, trips: [{ trip, basis, start, end, q, boots: { <boot>: model } }], tried: { <trip>: basis },
  *                                     car_series }
- *   racebox/tmp/                      uploads on their way (emptied at start)
+ *   racebox/tmp/                      uploads on their way, and the folder of a file until it is whole (emptied at start)
  *
  * The match is made at upload and again by a sweep (every minute, one file a pass) when a trip around the file's
  * time came, changed or went, and when racebox_sync.js's version changed. The heavy work (parse, match) runs one at
@@ -42,8 +42,10 @@ const S = require('./svg');
 const IO = require('./report_io');
 const Files = require('./files');
 const R = require('./racebox');
+const { HELP } = require('./help');
 const Y = require('./racebox_sync');
 const M = require('./racebox_merge');
+const { memory } = require('./turn');
 const U = require('./racebox_upload');
 
 const LOG_FIELDS = ['rb_id', 'q', 'boots', 'samples', 'hz', 'matched', 'left'];
@@ -57,20 +59,22 @@ const NEAR_MS = 15 * 60000;           // a trip within 15 min of the file's time
 const RETRY_MS = 3600000;             // a file whose match failed (a broken src.gz, a disk error) waits an hour
 const MERGE_IDLE_MS = 120000;         // a download whose client reads nothing for 2 min is cut
 const ID_RE = /^rb\d{8}T\d{6}-[0-9a-f]{6}$/;
+const BUILD_RE = /^rb\d{8}T\d{6}-[0-9a-f]{6}\.[0-9a-f]{8}$/;
 const CAR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const PAGE_RE = /^\/racebox\/([a-z0-9][a-z0-9-]{0,31})\/(rb\d{8}T\d{6}-[0-9a-f]{6})(\.csv|\.vbo)?$/;
 const Q_RU = { ok: 'совпало', low: 'неточно', clock: 'по часам машины', bad: 'не совпало' };
 const WHY_RU = {
     r: 'скорости совпали хуже обычного', short: 'мало движения', laps: 'круги похожи: сдвиг может быть на целый круг',
     margin: 'сдвиг найден неуверенно', still: 'машина стояла — сверять нечего, взяты часы машины',
-    no_match: 'скорости не совпали: файл не от этой поездки?', no_overlap: 'нет общего времени', no_data: 'нет скорости в записи'
+    no_match: 'скорости не совпали: файл не от этой поездки?', no_overlap: 'нет общего времени', no_data: 'нет скорости в записи',
+    cut: 'в поездке больше миллиона записей скорости: сверено только её начало'
 };
 const MSG = {
     ok: 'Файл принят.', dup: 'Этот файл уже загружен.', deleted: 'Файл удалён.', rematched: 'Сверка сделана заново.',
     too_big: 'Файл больше 40 МБ.', bad: 'Не похоже на выгрузку RaceBox (CSV или VBO).', no_file: 'Файл не выбран.',
     no_time: 'В файле нет времени GNSS: нечего сверять.', no_car: 'Сначала подключите машину на странице «Машины и сопряжение».',
     which_car: 'Выберите машину.', full: 'Места на диске сервера мало: файл не принят.', many: 'Файлов RaceBox у машины уже ' + FILES_MAX + ': удалите старые.',
-    error: 'Не получилось сохранить файл на сервере. Подробности: docker compose logs receiver', nodir: 'Нет доступа к папке data/racebox на сервере. На сервере: sudo chown -R 1000:1000 data'
+    error: 'Не получилось сохранить файл на сервере. Ваш файл на телефоне или компьютере цел, попробуйте ещё раз. ' + HELP.journal, nodir: 'У сервера нет доступа к папке с файлами RaceBox. Они целы, но новые не сохранить. ' + HELP.rights
 };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const esc = S.esc;
@@ -93,19 +97,27 @@ async function make(ctx) {
 
     if (REFUSED.length) log.warn('racebox_log', { msg: 'refused log fields: ' + REFUSED.join(',') });
 
-    /** Runs fn after the work before it (parse, match): -> its promise. */
+    /** Runs fn after the work before it (parse, match, a merged file), with a place of the one room for what takes memory: -> its promise. */
     function serial(fn) {
-        const p = chain.then(fn, fn);
+        const held = () => memory.hold(fn), p = chain.then(held, held);
         chain = p.catch(() => {});
         return p;
     }
 
     const dirOf = (car, id) => path.join(root, car, id);
 
+    /** Folders that were being made or put away when the server stopped. */
+    async function clearBuilds() {
+        for (const d of await fsp.readdir(tmpDir, { withFileTypes: true })) {
+            if (d.isDirectory() && BUILD_RE.test(d.name)) await fsp.rm(path.join(tmpDir, d.name), { recursive: true, force: true }).catch(() => {});
+        }
+    }
+    const buildOf = (id) => path.join(tmpDir, id + '.' + crypto.randomBytes(4).toString('hex'));
+
     async function ensure() {
         try {
             await IO.ensureDir(root);
-            if (!ready) await IO.clearTmp(tmpDir); else await IO.ensureDir(tmpDir);
+            if (!ready) { await IO.clearTmp(tmpDir); await clearBuilds(); } else await IO.ensureDir(tmpDir);
             ready = true; dirWhy = null;
             return true;
         } catch (e) {
@@ -123,8 +135,8 @@ async function make(ctx) {
             let ids = [];
             try { ids = (await fsp.readdir(path.join(root, car), { withFileTypes: true })).filter((d) => d.isDirectory() && ID_RE.test(d.name)).map((d) => d.name); } catch (e) { continue; }
             for (const id of ids) {
-                const info = await IO.readJson(path.join(dirOf(car, id), 'info.json'));
-                if (!info || info.v !== 1 || info.id !== id) continue;
+                const r = await IO.readJsonEx(path.join(dirOf(car, id), 'info.json')), info = r.value;
+                if (!info || info.v !== 1 || info.id !== id) { log.warn('racebox_file', { car, rb_id: id, reason: r.why || 'broken' }); continue; }
                 const match = await IO.readJson(path.join(dirOf(car, id), 'match.json'), 8 * MiB);
                 put(car, id, info, match);
             }
@@ -175,7 +187,7 @@ async function make(ctx) {
         if (!p.ok) throw Object.assign(new Error('src unreadable'), { code: p.error || 'bad' });
         const rb = p.rb;
         const trips = [], tried = {};
-        const carPts = [];                                  // [utc, kmh] of the car on the file's time, for the chart
+        const chart = seriesOf(rb.utc[0], rb.utc[rb.n - 1]); // the car's speed on the file's time
         for (const v of nearTrips(car, e.info.t0, e.info.t1)) {
             tried[v.trip] = basisOf(v);
             const t = await store.getTrip(car, v.trip);
@@ -183,17 +195,19 @@ async function make(ctx) {
             const sp = await M.speedOf(t, (seq) => store.readSegGz(car, v.trip, seq), cfg.unzipMax);
             const boots = {};
             let best = null;
-            Object.keys(sp).forEach((boot) => {
+            for (const boot of Object.keys(sp)) {
+                await new Promise((go) => { setImmediate(go); });         // (a made-up trip may have hundreds, each some tenths of a second: the site goes on between them)
                 const m = Y.syncBoot(rb, sp[boot]);
-                if (m.why === 'no_overlap' || m.why === 'no_data') return;
+                if (sp[boot].cut) m.why = 'cut';
+                if (m.why === 'no_overlap' || m.why === 'no_data') continue;
                 boots[boot] = m;
                 if (!best || rank(m.q) > rank(best.q)) best = m;
-                if (M.usable(m)) for (let i = 0; i < sp[boot].n; i += 5) carPts.push([Y.toUtc(m, sp[boot].mono[i]), sp[boot].kmh[i]]);
-            });
+                if (M.usable(m)) for (let i = 0; i < sp[boot].n; i += 5) chart.add(Y.toUtc(m, sp[boot].mono[i]), sp[boot].kmh[i]);
+            }
             if (!best) continue;
             trips.push({ trip: v.trip, basis: basisOf(v), start: v.start, end: v.end, q: best.q, boots });
         }
-        const match = { v: Y.V, at: cfg.now(), trips, tried, car_series: seriesOf(carPts, rb.utc[0], rb.utc[rb.n - 1]) };
+        const match = { v: Y.V, at: cfg.now(), trips, tried, car_series: chart.out() };
         await IO.writeJson(path.join(dirOf(car, id), 'match.json'), match, tmpDir);
         put(car, id, e.info, match);
         log.info('racebox_match', { car, rb_id: id, matched: trips.length, q: trips.map((x) => x.q).join(',') || 'none' });
@@ -201,17 +215,21 @@ async function make(ctx) {
     }
     const rank = (q) => ({ ok: 3, low: 2, clock: 1, bad: 0 })[q] || 0;
 
-    /** The car's speed on the file's time as 1 s min/max (svg.Fold's series), from [utc, kmh] points. */
-    function seriesOf(pts, t0, t1) {
+    /** The car's speed on the file's time as 1 s min/max (svg.Fold's series). add(utc, kmh): a point, for a trip may have a million; out(): the series. */
+    function seriesOf(t0, t1) {
         const b0 = Math.floor(t0 / 1000), n = Math.max(0, Math.min(6 * 3600, Math.floor(t1 / 1000) - b0 + 1));
         const lo = new Array(n).fill(null), hi = new Array(n).fill(null);
-        pts.forEach(([u, k]) => {
-            const i = Math.floor(u / 1000) - b0;
-            if (i < 0 || i >= n) return;
-            if (lo[i] === null || k < lo[i]) lo[i] = Math.round(k * 10) / 10;
-            if (hi[i] === null || k > hi[i]) hi[i] = Math.round(k * 10) / 10;
-        });
-        return { b0, c: pts.length ? { car_kmh: { lo, hi } } : {} };
+        let any = false;
+        return {
+            add(u, k) {
+                const i = Math.floor(u / 1000) - b0;
+                any = true;
+                if (i < 0 || i >= n) return;
+                if (lo[i] === null || k < lo[i]) lo[i] = Math.round(k * 10) / 10;
+                if (hi[i] === null || k > hi[i]) hi[i] = Math.round(k * 10) / 10;
+            },
+            out: () => ({ b0, c: any ? { car_kmh: { lo, hi } } : {} })
+        };
     }
 
     /** Is the match out of date: another sync version, or the trips around the file came, changed or went. */
@@ -317,6 +335,7 @@ async function make(ctx) {
             return back(res, werr ? 'error' : r.error === 'no_file' ? 'no_file' : 'error');
         }
         const sha = hash.digest('hex');
+        if (o && o.ended && await o.ended()) { await drop(); return o.gone(); }
         try {
             return await serial(() => place(res, tmp, sha, r));
         } finally { await drop(); }
@@ -345,23 +364,32 @@ async function make(ctx) {
         if (mine.size >= FILES_MAX) return back(res, 'many');
         const d = new Date(rb.utc[0]);
         const id = 'rb' + d.toISOString().replace(/[-:]/g, '').slice(0, 15) + '-' + sha.slice(0, 6);
-        const dir = dirOf(car, id);
+        // made whole in tmp/, then put in its place at once: a stop on the way leaves nothing there that is no file of his and is in the way of the next
+        const dir = dirOf(car, id), build = buildOf(id), half = buildOf(id);
+        let away = false;
         try {
             await IO.ensureDir(path.join(root, car));
-            await fsp.mkdir(dir, { mode: 0o700 });
-            await fsp.rename(tmp, path.join(dir, 'src.gz'));
-            await Files.fsyncDir(dir).catch(() => {});
+            const there = (await IO.readJsonEx(path.join(dir, 'info.json'))).why;
+            if (there && there !== 'missing' && there !== 'broken') throw Object.assign(new Error('info.json'), { code: there });
+            await fsp.mkdir(build, { mode: 0o700 });
+            await fsp.rename(tmp, path.join(build, 'src.gz'));
             const info = {
                 v: 1, id, car, name: r.filename, kind: p.kind, sha256: sha, bytes: r.bytes, uploaded: cfg.now(), n: rb.n, hz: p.hz,
                 t0: rb.utc[0], t1: rb.utc[rb.n - 1], fields: p.fields, warnings: p.warnings
             };
-            await IO.writeJson(path.join(dir, 'summary.json'), R.summary(rb), tmpDir);
-            await IO.writeJson(path.join(dir, 'info.json'), info, tmpDir);
+            await IO.writeJson(path.join(build, 'summary.json'), R.summary(rb), tmpDir);
+            await IO.writeJson(path.join(build, 'info.json'), info, tmpDir);
+            // (a folder that is there already is the half of one: the list does not have it)
+            away = await fsp.rename(dir, half).then(() => true, (e) => { if (e.code === 'ENOENT') return false; throw e; });
+            await fsp.rename(build, dir);
+            await Files.fsyncDir(path.join(root, car)).catch(() => {});
+            await fsp.rm(half, { recursive: true, force: true }).catch(() => {});
             put(car, id, info, null);
             log.info('racebox_upload', { car, rb_id: id, result: 'ok', samples: rb.n, hz: p.hz, bytes: r.bytes });
         } catch (e) {
             log.error('racebox_upload', { car, result: 'error', reason: e.code || 'error' });
-            await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+            if (away) await fsp.rename(half, dir).catch(() => {});
+            await fsp.rm(build, { recursive: true, force: true }).catch(() => {});
             return back(res, 'error');
         }
         try { await matchFile(car, id, p); } catch (e) { log.warn('racebox_match', { car, rb_id: id, result: 'error', reason: e.code || 'error' }); }
@@ -530,7 +558,7 @@ async function make(ctx) {
         } catch (err) {
             await fsp.unlink(tmp).catch(() => {});
             log.error('racebox_merge', { car, rb_id: id, result: 'error', reason: err.code || 'error' });
-            return H.sendHtml(res, 500, ctx.ui.page('Ошибка', '<h1>Не получилось собрать файл</h1><p>Подробности: docker compose logs receiver</p>'));
+            return H.sendHtml(res, 500, ctx.ui.page('Ошибка', '<h1>Не получилось собрать файл</h1><p>Ваша запись цела. Попробуйте ещё раз через минуту. ' + HELP.journal + '</p>'));
         }
         if (!made) { await fsp.unlink(tmp).catch(() => {}); return ctx.ui.notFound(res); }
         let fh = null;
@@ -559,7 +587,8 @@ async function make(ctx) {
         const e = files.get(car) && files.get(car).get(id);
         if (!e) return false;
         if (!e.match || e.match.stale) await matchFile(car, id).catch(() => {});
-        const p = await readSrc(car, id);
+        // (a session whose recording is not here, in an archive or on the disk: there is no such file, as for the recording itself)
+        const p = await readSrc(car, id).catch((err) => { if (err.code === 'ENOENT' || err.code === 'unsafe_file') return { ok: false }; throw err; });
         if (!p.ok) return false;
         const plan = [];
         for (const x of (files.get(car).get(id).match || { trips: [] }).trips) {

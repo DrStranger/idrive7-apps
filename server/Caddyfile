@@ -4,6 +4,19 @@
 #  - Let's Encrypt only ("issuer acme" with no other issuer: no fallback to another CA the car may not trust);
 #  - the chain that ends at ISRG Root X1;
 #  - Caddy's default protocols (TLS 1.2 and 1.3). Never "protocols tls1.3" and never "preferred_chains smallest".
+{
+	# Caddy's own messages (an error of the receiver's, say) would name the page asked for, its ids and places with it: not for a log
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
 {$RECV_DOMAIN} {
 	tls {
 		key_type rsa2048
@@ -14,15 +27,20 @@
 		}
 	}
 	# a RaceBox file from the owner's browser (lib/racebox_web.js, up to 40 MiB); a page of a paper from the phone app
-	# (lib/app_web.js: a PDF up to 15 MiB); every other body: 2 MB
+	# (lib/app_web.js: a PDF up to 15 MiB); an archive of «Данные» (lib/keep_web.js: as much as
+	# the disk takes, it looks itself); every other body: 2 MB
 	@racebox_upload path /racebox/upload
 	@paper_page path /api/app/v1/upload/page
-	@other_body not path /racebox/upload /api/app/v1/upload/page
+	@keep_import path /data/import
+	@other_body not path /racebox/upload /api/app/v1/upload/page /data/import
 	request_body @racebox_upload {
 		max_size 50MB
 	}
 	request_body @paper_page {
 		max_size 16MB
+	}
+	request_body @keep_import {
+		max_size 20GB
 	}
 	request_body @other_body {
 		max_size 2MB

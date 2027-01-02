@@ -9,7 +9,7 @@
  *   GET  /api/v1/cams?set=rs&f=1      a pack, gzip as stored (ETag, X-Sha256, X-Cams-Serial, X-Cams-Count); 304 on If-None-Match
  *   POST /api/v1/cams/marks           the car's marks («здесь камера», «камеры нет», «мобильный пост»), JSON <= 16 KiB
  *   GET  /cams                        the page;  POST /cams/<action>: modes sources refresh accept_held manual_add
- *                                     manual_del mark_accept mark_reject unhide
+ *                                     manual_del mark_accept mark_reject marks_reject unhide
  * Everything read from data/cams/out/ comes from a less trusted process: size-capped, no links followed, every string
  * escaped on the page, pack files named by a strict pattern. The caps (OUT_MAX) are what the builder's real files need
  * with room to spare, no more: dense JSON swells about 22 times when parsed, so a cap is a bound on the heap too (review
@@ -23,6 +23,9 @@ const Config = require('./config');
 const Log = require('./log');
 const H = require('./http');
 const Ingest = require('./ingest');
+const { HELP } = require('./help');
+const Bad = require('./bad_files');
+const IO = require('./report_io');
 
 let C = null, loadErr = null;
 try {
@@ -34,13 +37,14 @@ try {
 const MARKS_MAX_BODY = 16384;
 const MARKS_PER_POST = 50;
 const PENDING_MAX = 2000;
-const DECIDED_KEEP_MS = 180 * 86400000;
+const PENDING_CAR_MIN = 200;        // over it a car with fewer waiting than this is let in all the same: no car shuts the others out
+const MARKS_MAX = 15000;            // all together (settings.cleanMarks reads 20000): two a day for twenty years. Then the car keeps its new ones: none goes for another, a rejected one neither
 const MANUAL_MAX = 5000;
 const PACK_MAX = 4 * 1048576;
 const MiB = 1048576;
 /** The caps of the receiver's own files (data/cams/in); the builder's (out/) are settings.OUT_MAX. */
 const IN_MAX = Object.freeze({ settings: 1 * MiB, manual: 4 * MiB, marks: 16 * MiB });
-const ACTIONS = ['modes', 'sources', 'refresh', 'accept_held', 'manual_add', 'manual_del', 'mark_accept', 'mark_reject', 'unhide'];
+const ACTIONS = ['modes', 'sources', 'refresh', 'accept_held', 'manual_add', 'manual_del', 'mark_accept', 'mark_reject', 'marks_reject', 'unhide'];
 const T0_MARKS = Date.UTC(2020, 0, 1);
 const REFUSED = Log.allow(['set']);
 
@@ -89,6 +93,7 @@ function formRecord(form, kinds, grid) {
     if (type === 'average_section') {
         const e = S.parsePoint(form.get('e') || '');
         if (!e || (e[0] === p[0] && e[1] === p[1])) return { err: 'e_end' };
+        if (C.G.dist(p[0], p[1], e[0], e[1]) > C.G.MAX_SECTION_M) return { err: 'e_far' };
         rec.end_lat = e[0];
         rec.end_lon = e[1];
     }
@@ -128,7 +133,7 @@ async function make(ctx) {
         };
         return {
             name: 'cams', nav, api: { '/api/v1/cams/index': { GET: none }, '/api/v1/cams': { GET: none }, '/api/v1/cams/marks': { POST: none } },
-            page: (p) => (p === '/cams' ? (req, res) => H.sendHtml(res, 200, ctx.ui.page('Камеры', '<h1>Камеры</h1><p class="warn">В образе нет файлов сборщика камер (server/cams/). Пересоберите: docker compose up -d --build</p>')) : null)
+            page: (p) => (p === '/cams' ? (req, res) => H.sendHtml(res, 200, ctx.ui.page('Камеры', '<h1>Камеры</h1><p class="warn">Камеры сейчас не работают: в этой сборке сервера нет нужных файлов. ' + HELP.silent + '</p>')) : null)
         };
     }
     const { S, FS } = C;
@@ -158,20 +163,42 @@ async function make(ctx) {
         return p;
     }
     const readIn = (f, max) => FS.readJson(path.join(D.in, f), max);
+    const FITS = { 'settings.json': (v) => !Array.isArray(v), 'manual.json': (v) => Array.isArray(v.items), 'marks.json': (v) => Array.isArray(v.marks) };
+    /** ... before it is changed (report_io.js readOwn): rejects when it cannot be read now; a broken one is kept beside. */
+    async function ownIn(f, max) {
+        const r = await IO.readOwn(path.join(D.in, f), { max, fits: FITS[f], log });
+        return r.value;
+    }
+    /** For the page: what is wrong with his files, from the disk: { code: '' | 'e_read' | 'e_broken', files: those of which nothing can be shown now }. A copy beside a good file is a trouble as long as it is there. */
+    async function trouble() {
+        const files = [];
+        let code = '';
+        for (const f of Object.keys(FITS)) {
+            const r = await IO.readJsonEx(path.join(D.in, f), IN_MAX[f.slice(0, -5)]);
+            if (r.why === 'missing' || (!r.why && r.value && typeof r.value === 'object' && FITS[f](r.value))) continue;
+            files.push(f);
+            if (code !== 'e_read') code = !r.why || r.why === 'broken' ? 'e_broken' : 'e_read';
+        }
+        return { code: code || ((await Bad.list(D.in, Object.keys(FITS)).catch(() => [])).length ? 'e_broken' : ''), files };
+    }
     async function writeIn(f, obj) {
         if (dirErr) await dirs();
         await FS.writeJson(path.join(D.in, f), obj, D.tmp);
     }
     const readOut = (f, max) => FS.readJson(path.join(D.out, f), max);
 
-    async function current() {
-        const c = await FS.readJson(path.join(D.out, 'packs', 'current.json'), OUT_MAX.current);
-        if (!c || !c.sets || typeof c.sets !== 'object') return null;
+    /**
+     * The packs of now. open: those without the bought bases (a car that does not carry «моя машина»). A builder that has not made them yet: null,
+     * and the car is told «not yet», which makes it keep what it has. Never the others instead.
+     */
+    async function current(open) {
+        const c = await FS.readJson(path.join(D.out, 'packs', 'current.json'), OUT_MAX.current), all = c && (open ? c.open : c.sets);
+        if (!all || typeof all !== 'object') return null;
         const sets = {};
-        Object.keys(c.sets).forEach((s) => {
-            const e = c.sets[s];
+        Object.keys(all).forEach((s) => {
+            const e = all[s];
             if (!S.SET_RE.test(s) || !e || typeof e !== 'object') return;
-            if (!Number.isInteger(e.serial) || typeof e.file !== 'string' || !new RegExp('^' + s + '-\\d{1,9}\\.json\\.gz$').test(e.file)) return;
+            if (!Number.isInteger(e.serial) || typeof e.file !== 'string' || !new RegExp('^' + (open ? '(open/)?' : '') + s + '-\\d{1,9}\\.json\\.gz$').test(e.file)) return;
             if (typeof e.etag !== 'string' || !/^"\d{1,9}-[0-9a-f]{8}"$/.test(e.etag)) return;
             sets[s] = { set: s, serial: e.serial, etag: e.etag, file: e.file, count: Number.isInteger(e.count) ? e.count : 0, bytes: Number.isInteger(e.bytes) ? e.bytes : 0,
                 built: typeof e.built === 'string' ? e.built.slice(0, 30) : '' };
@@ -199,7 +226,7 @@ async function make(ctx) {
         if (!g) return;
         try {
             if (await H.drain(req, cfg.maxBody) === 'aborted') return;
-            const cur = on ? await current() : null;
+            const cur = on ? await current(!ctx.keys.isMine(g.a.car)) : null;
             const eff = S.effective(await settings());
             const cc = {};
             S.COUNTRIES.forEach((c) => { cc[c.cc] = [eff.countries[c.cc].mode, eff.countries[c.cc].mobile === false ? 1 : 0]; });
@@ -222,7 +249,7 @@ async function make(ctx) {
             if (!S.SET_RE.test(set)) { log.info('cams_pack', { car, status: 400 }); return await ctx.api.early(req, res, 400, 'bad_set', 'never', 0); }
             if (f !== null && !/^[1-9]\d{0,2}$/.test(f)) return await ctx.api.early(req, res, 400, 'bad_request', 'never', 0);
             if (f !== null && Number(f) > 1) { log.info('cams_pack', { car, set, status: 422 }); return await ctx.api.early(req, res, 422, 'format_unsupported', 'later', 86400); }
-            const cur = on ? await current() : null;
+            const cur = on ? await current(!ctx.keys.isMine(car)) : null;
             const e = cur && cur.sets[set];
             const buf = e ? await FS.readBuf(path.join(D.out, 'packs', e.file), PACK_MAX) : null;
             if (!buf) { log.info('cams_pack', { car, set, status: 404 }); return await ctx.api.early(req, res, 404, 'none_yet', 'later', 3600); }
@@ -257,6 +284,7 @@ async function make(ctx) {
         try {
             const b = await H.readBody(req, MARKS_MAX_BODY, null);
             if (!b.buf) { if (b.over) H.apiError(res, 413, 'too_large', 'never', 0, { maxBody: MARKS_MAX_BODY }, H.closeAfter(req, res)); return; }
+            if (!ctx.api.stays(res, a)) return;
             if (!on) return H.apiError(res, 404, 'none_yet', 'later', 3600);
             let json = null;
             try { json = JSON.parse(b.buf.toString('utf8')); } catch (e) { json = null; }
@@ -270,20 +298,26 @@ async function make(ctx) {
                 got.push(c.mark);
             }
             const r = await locked(async () => {
-                const cur = S.cleanMarks(await readIn('marks.json', IN_MAX.marks));
-                cur.marks = cur.marks.filter((m) => m.state === 'pending' || !(now - (m.decided || m.recv) > DECIDED_KEEP_MS));
+                let was;
+                try { was = await ownIn('marks.json', IN_MAX.marks); } catch (e) { return { cannot: e.code || 'error' }; }
+                const cur = S.cleanMarks(was);
                 const have = new Set(cur.marks.filter((m) => m.car === car).map((m) => m.id));
                 const fresh = [];
                 let dup = 0;
                 got.forEach((m) => { if (have.has(m.id)) dup++; else { have.add(m.id); fresh.push(m); } });
-                const pending = cur.marks.filter((m) => m.state === 'pending').length;
-                if (pending + fresh.length > PENDING_MAX) return { full: true };
+                const pending = cur.marks.filter((m) => m.state === 'pending'), mine = pending.filter((m) => m.car === car).length + fresh.length;
+                if (fresh.length && pending.length + fresh.length > PENDING_MAX && mine > PENDING_CAR_MIN) return { full: true };
+                if (fresh.length && cur.marks.length + fresh.length > MARKS_MAX) return { full: true };
                 if (fresh.length) {
                     cur.marks = cur.marks.concat(fresh);
                     await writeIn('marks.json', cur);
                 }
                 return { stored: fresh.length, dup };
             });
+            if (r.cannot) {                                                 // the car keeps its marks and comes again in an hour
+                log.error('cams_marks', { car, n: got.length, result: 'unread', reason: r.cannot });
+                return H.apiError(res, 404, 'none_yet', 'later', 3600);
+            }
             if (r.full) {
                 log.warn('cams_marks', { car, n: got.length, result: 'marks_full' });
                 return H.apiError(res, 507, 'marks_full', 'later', 86400);
@@ -307,12 +341,12 @@ async function make(ctx) {
         const st = S.cleanSettings(await readIn('settings.json', IN_MAX.settings));
         const manual = S.cleanManual(await readIn('manual.json', IN_MAX.manual));
         const marks = S.cleanMarks(await readIn('marks.json', IN_MAX.marks));
-        return { on, dirErr, status, summary, view, current: cur, settings: st, eff: S.effective(st), manual, marks, now: cfg.now(), tz: cfg.tz };
+        return { on, dirErr, status, summary, view, current: cur, settings: st, eff: S.effective(st), manual, marks, now: cfg.now(), tz: cfg.tz, trouble: await trouble() };
     }
 
     async function pageHandler(req, res, url) {
         const d = await pageData();
-        const m = url.searchParams.get('m') || '';
+        const m = url.searchParams.get('m') || d.trouble.code;
         H.sendHtml(res, 200, ctx.ui.page('Камеры', C.PG.render(d, m)));
     }
 
@@ -321,12 +355,21 @@ async function make(ctx) {
 
     async function change(file, max, clean, fn) {
         return locked(async () => {
-            const obj = clean(await readIn(file, max));
+            let was;
+            try { was = await ownIn(file, max); } catch (e) { log.error('cams_read', { code: e.code || 'error', name: file }); return 'e_read'; }
+            const obj = clean(was);
             const r = await fn(obj);
             if (/^e_/.test(r)) return r;
             try { await writeIn(file, obj); } catch (e) { log.error('cams_write', { code: e.code || 'error', name: file }); return 'e_write'; }
             return r;
         });
+    }
+
+    /** Another answer is held there now than the page he pressed on said (the builder would pass the old one's name by). */
+    async function otherHeld(a) {
+        const st = await readOut('status.json', OUT_MAX.status), of = (o, k) => (o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
+        const j = st ? of(st.jobs, a.source + ':' + a.cc) : null, now = [j && j.held, st && a.source === 'osm' ? of(st.country_held, a.cc) : null].filter((h) => h && typeof h.id === 'string');
+        return now.length > 0 && !now.some((h) => h.id === a.held);
     }
 
     async function run(req, res, name, form) {
@@ -372,6 +415,7 @@ async function make(ctx) {
         } else if (name === 'accept_held') {
             const a = { source: form.get('source') || '', cc: form.get('cc') || '', held: form.get('held') || '' };
             if (!S2.SRC[a.source] || !S2.CC_RE.test(a.cc) || !S2.HELD_RE.test(a.held)) code = 'e_held';
+            else if (await otherHeld(a)) code = 'e_held_old';
             else code = await change('settings.json', IN_MAX.settings, S2.cleanSettings, (s) => { s.accept = s.accept.filter((x) => x.held !== a.held).concat([a]).slice(-50); s.at = now; return 'accepted'; });
         } else if (name === 'manual_add') {
             const r = formRecord(form, S2.TYPES, grid);
@@ -387,19 +431,33 @@ async function make(ctx) {
             const id = form.get('id') || '';
             if (!S2.MAN_RE.test(id)) code = 'e_id';
             else code = await change('manual.json', IN_MAX.manual, S2.cleanManual, (o) => { const n = o.items.length; o.items = o.items.filter((x) => x.id !== id); return o.items.length === n ? 'e_id' : 'man_deleted'; });
-        } else if (name === 'mark_accept' || name === 'mark_reject' || name === 'unhide') {
-            const id = form.get('id') || '';
-            if (!S2.MARK_RE.test(id)) code = 'e_mark';
+        } else if (name === 'marks_reject') {
+            // everything that waits from one car (a key gone bad: thousands of marks, a page shows 200)
+            const car = form.get('car') || '';
+            if (!S2.CAR_RE.test(car)) code = 'e_mark';
             else {
-                let rec = null, hide = null;
+                code = await change('marks.json', IN_MAX.marks, S2.cleanMarks, (o) => {
+                    const list = o.marks.filter((x) => x.car === car && x.state === 'pending');
+                    list.forEach((x) => { x.state = 'rejected'; x.decided = now; });
+                    return list.length ? 'mark_all_rejected' : 'e_mark';
+                });
+            }
+        } else if (name === 'mark_accept' || name === 'mark_reject' || name === 'unhide') {
+            const id = form.get('id') || '', car = form.get('car') || '';
+            // an id is one car's own word: the form names the car; without it (a page opened before the update) only an id that is one mark's
+            const the = (list, ok) => { const l = list.filter((x) => x.id === id && (!car || x.car === car) && ok(x)); return l.length === 1 ? l[0] : null; };
+            if (!S2.MARK_RE.test(id) || (car && !S2.CAR_RE.test(car))) code = 'e_mark';
+            else {
+                let rec = null, hide = null, place = null, whose = car;
                 if (name === 'mark_accept') {
-                    const ms = S2.cleanMarks(await readIn('marks.json', IN_MAX.marks)).marks.find((x) => x.id === id && x.state === 'pending');
+                    const ms = the(S2.cleanMarks(await readIn('marks.json', IN_MAX.marks)).marks, (x) => x.state === 'pending');
+                    if (ms) whose = ms.car;
                     if (!ms) code = 'e_mark';
                     else if (ms.kind === 'not_here') {
                         const v = await readOut('marks_view.json', OUT_MAX.marks_view);
-                        const near = v && v.marks && v.marks[id] && v.marks[id].near;
+                        const seen = v && v.marks && v.marks[S2.markKey(ms)], near = seen && seen.near;
                         if (!near || typeof near.id !== 'string' || !/^[a-z_]{2,12}:[A-Za-z0-9:._-]{1,64}$/.test(near.id)) code = 'e_near';
-                        else hide = near.id;
+                        else { hide = near.id; place = S2.cleanPlace(near); }
                     } else {
                         const r = formRecord(form, ms.kind === 'mobile' ? ['mobile_zone', 'zone'] : ['fixed', 'red_light', 'mobile_zone', 'zone'], grid);
                         if (r.err) code = r.err; else rec = r.rec;
@@ -407,14 +465,22 @@ async function make(ctx) {
                     if (!rec && !hide) { return done(res, code); }
                 }
                 code = await change('marks.json', IN_MAX.marks, S2.cleanMarks, (o) => {
-                    const mk = o.marks.find((x) => x.id === id && (name === 'unhide' ? x.state === 'accepted' && x.hide : x.state === 'pending'));
+                    const mk = the(o.marks, (x) => (name === 'unhide' ? x.state === 'accepted' && (x.hide || x.rec) : x.state === 'pending' && (!whose || x.car === whose)));
                     if (!mk) return 'e_mark';
                     if (name === 'mark_reject') { mk.state = 'rejected'; mk.decided = now; return 'mark_rejected'; }
-                    if (name === 'unhide') { mk.state = 'returned'; delete mk.hide; mk.decided = now; return 'unhidden'; }
+                    if (name === 'unhide') {
+                        // what an accepted mark did is taken back: the camera it hid, or the one it added
+                        const added = !mk.hide;
+                        mk.state = 'returned';
+                        ['hide', 'hide_at', 'rec'].forEach((k) => { delete mk[k]; });
+                        mk.decided = now;
+                        return added ? 'man_undone' : 'unhidden';
+                    }
                     mk.state = 'accepted';
                     mk.decided = now;
                     if (rec) mk.rec = rec;
                     if (hide) mk.hide = hide;
+                    if (place) mk.hide_at = place;
                     return 'mark_accepted';
                 });
             }
@@ -426,13 +492,14 @@ async function make(ctx) {
     return {
         name: 'cams',
         nav,
+        features: { car: on ? ['cams.1'] : [] },
         api: { '/api/v1/cams/index': { GET: apiIndex }, '/api/v1/cams': { GET: apiPack }, '/api/v1/cams/marks': { POST: apiMarks } },
         page: (p) => (p === '/cams' ? pageHandler : null),
         actions: { prefix: '/cams/', names: ACTIONS, run },
-        data: { cams: async (m) => C.PG.data(await pageData(), String(m || '')) },     // the same as data for the new page (lib/ui_web.js)
+        data: { cams: async (m) => { const d = await pageData(); return C.PG.data(d, String(m || d.trouble.code)); } },     // the same as data for the new page (lib/ui_web.js)
         start: async () => {},
         close: async () => { await chain; }
     };
 }
 
-module.exports = { make, inmHit, parseDir, ACTIONS, MARKS_MAX_BODY, PENDING_MAX, REFUSED, IN_MAX };
+module.exports = { make, inmHit, parseDir, ACTIONS, MARKS_MAX_BODY, PENDING_MAX, PENDING_CAR_MIN, MARKS_MAX, REFUSED, IN_MAX };

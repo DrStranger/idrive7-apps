@@ -1,6 +1,6 @@
 # The phone app's API
 
-Receiver 0.48.0, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
+Receiver 0.50.1, `server/lib/app_web.js`. A phone's key reads; since 0.40.0 it adds papers («Sending a paper») and since 0.42.0 it corrects, confirms and
 deletes them («Looking a paper over»), since 0.43.0 it says things that become records and sets how it is talked to («Saying it»): with them fuel prices and the service history, and Claude money within the bounds below. It changes nothing else,
 opens nothing of the site, reaches no car and chooses no file name.
 
@@ -27,7 +27,7 @@ POST /api/app/v1/pair   {"code":"ABCD-EFGH","key_sha256":"<lower-case hex of the
 
 `RECV_DATA/phones.json` keeps the hash, the name, the version and the times. «Отключить» on the site ends a key at once (a write that
 fails is tried again until it is on the disk); so does `POST /api/app/v1/unpair` from the phone. A new password of
-the site does not end the phones: look at the list when the old one was stolen.
+the site and `passwd.js --logout-all` end all of them, and a code that waits (0.50.0): they answer 401 `bad_token` and are paired again.
 
 ## Reading
 
@@ -36,9 +36,10 @@ the very answers of the site; new fields may come, none goes away within v1.
 
 | path | |
 |---|---|
+| `/api/app/v1/ping` | since 0.49.0 (404 before): `{ ok, time, version, features }`: the key is good, and what this server has: `trips.1`, `car.1`, `records.1`, `health.1`, `faults.1`, `papers.1`, `upload.1`, `say.1`, `me.1`. Only what is there is named; a name the app does not know is to be passed over |
 | `/api/app/v1/state?car=` | the first screen, below; without `car` the one that drove last |
-| `/api/app/v1/trips?p=` | `Trips`: a page of the list, newest first |
-| `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track. `view.max.boost` (and `boost` in `Trips`) stays in whole kPa: show it / 100, in bar. The boost chart is in bar since 0.47.0 (`unit` `бар`), in kPa (`кПа`) before: go by `unit` |
+| `/api/app/v1/trips?p=` | `Trips`: a page of the list, newest first. Since 0.49.0 a trip may have `copy`, the id of the trip that is counted instead: two apps of the car recorded one drive (API.md «Two apps in one car»). Say «копия»; the sums are without it, and `state` never names it as the last trip |
+| `/api/app/v1/trip?car=&trip=` (`&more=1`) | `Trip`: the numbers, the charts' columns, the track. `copy` as in `Trips`, else null; the `report` of a copy is null (0.49.0). `view.max.boost` (and `boost` in `Trips`) stays in whole kPa: show it / 100, in bar. The boost chart is in bar since 0.47.0 (`unit` `бар`), in kPa (`кПа`) before: go by `unit` |
 | `/api/app/v1/thumbs?car=&trips=a,b` | the list's little pictures |
 | `/api/app/v1/car?car=` | `CarHealth`: «Состояние» |
 | `/api/app/v1/faults?car=` | `Faults`: what is in the car's fault memory, by BMW (since 0.43.0) and by the car itself (0.46.0), below; without `car` the one that drove last |
@@ -128,7 +129,7 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 | 5 | the id is known (below) | 200 `{"ok":true,"known":true}` |
 | 6 | the folders or `papers/uploads.json` cannot be used | 503 `not_ready`, backoff 300 |
 | 7 | reading (below) | 409 `reading_off`, later 600 / 409 `month_limit`, later 3600 |
-| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files | 429 `too_many_waiting`, backoff 3600 |
+| 8 | room: `tg/in/up` with this page would be over 256 MiB or 400 files, less what is kept for the other phones («Several phones») | 429 `too_many_waiting`, backoff 3600 |
 | 9 | the disk: less free than `RECV_MIN_FREE` + 512 MiB | 507 `storage_full`, later 3600 |
 | 10 | the body, streamed to the disk; cut off on the way: nothing is kept and nothing answered | |
 | 11 | the first bytes: `FF D8 FF` of a JPEG, `%PDF-` at byte 0 of a PDF | 422 `bad_page`, never |
@@ -137,6 +138,11 @@ page). `Content-Length` is required. `i` is written plainly (`1` to `10`, no lea
 From row 3 on a refusal first reads the body away (up to the type's cap; for a type that is not known, up to the JPEG's), inside the slot, so that the
 phone sees the word and not a reset connection. A `busy` for a body over 1 MiB closes the connection instead: no slot is held to read it away. The same
 `(id, i)` once more before «send» replaces the page.
+
+**Several phones** (0.50.0). A phone alone on the list has all of every bound. With more of them each other one keeps a part of it while it has not used it:
+3 papers and 6 things said a day, 2 papers not read yet, 16 MiB and 20 files of the room, at most an equal part of the whole; so one phone cannot shut the
+others out. The words are the same (`day_limit`, `too_many_waiting`). A phone that is taken off the list («Отключить», `unpair`, `--logout-all`) leaves nothing
+behind: its pages that no «send» followed go at once, and what it sent counts no more; a paper that was answered 201 stays and is read.
 
 ### `POST /api/app/v1/upload/send`
 
@@ -222,9 +228,9 @@ the trips). A paper read before 0.42.0 has only the latter.
 | `/api/app/v1/paper/ok` | `{"ids":["…"],"revs":{"…":n}}`, 1 to 100 | 200 `{"ok":true}`. «Всё верно»: what is asked and noted of these papers now is not said again, only what is new; a mileage unlike the car's counts from then on. `revs` (may be left out): the `rev` of each as he saw it. A paper that is another by now keeps its questions; ids that are no paper are passed over |
 | `/api/app/v1/paper/set` | `{"id":"…","rev":n,"set":{…}}` | 200 `{"ok":true,"paper":{…},"health":…}` (`health` since 0.43.0: «On a paper»); 409 `changed`, never, with `"paper"` as it is now: the `rev` is an old one; 422 `bad_value`, never, with `"field"` (null: not even a field); 404 `no_paper`, never; 507 `storage_full`, later: the list of papers has reached its bound |
 | `/api/app/v1/paper/say` | `{"id":"…","say":"<32 hex>","text":"…"}` | 201 `{"ok":true}`, 200 `{"ok":true,"known":true}`; 422 `bad_value` with `"field":"text"` (nothing in it, over 500 characters); 404 `no_paper`; and those of «send»: 409 `reading_off`, `month_limit`, 429 `day_limit`, `too_many_waiting`, `busy` |
-| `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true,"health":…}`, also when it is gone already |
+| `/api/app/v1/paper/delete` | `{"id":"…"}` | 200 `{"ok":true,"health":…}`, also when it is gone already. Since 0.50.0: with `"left": n` when n other papers of the same photo are still there: say that the photo stays with them; and `id` may be an upload's 32 hex characters (a row of `waiting` without `of`), waiting or failed: the photos go, the row too. Of a list that cannot be read now it is 500 `internal` |
 
-All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone; backoff), 500 `internal`, 503 `not_ready`.
+All of them: 400 `bad_request` (not that JSON), 413 `too_large` (`delete` 4 KiB, `say` 8 KiB, `ok` 16 KiB, `set` 256 KiB), 415 `bad_content_type`, 429 `too_many_changes` (over 60 a minute a phone, or, since 0.50.0, over 30 papers deleted by it in 24 hours: then with a `text` in Russian to show, for its Retry-After is hours, not a minute; a paper that was gone already does not count; backoff, Retry-After), 500 `internal`, 503 `not_ready`.
 
 - **`set`** has only the fields that change, under the names and in the shapes of `edit`. null: it is not on the paper (not for `kind`, `items`, `services`). Lists are sent whole, at most 60 lines and 16 KiB; in a line only `name` is needed. What counts as his is what he did to the list: a later reading still brings its new lines. `litres` and `perL` are for a
   paper of kind `fuel` only (`kind` may be in the same `set`), a `time` needs a date. Checked as strictly as Claude's answer (`lib/paper.js typed`), and all or nothing.
@@ -269,15 +275,15 @@ A known id never gets a refusal and never a second job: the phone repeats «send
 
 **Reading** is looked at in the bridge's `tg/out/status.json`. `reading_off`: there is none, or it is over 15 minutes old, or Telegram is off (`on`), or there is no Claude key
 (`papers.on`): the phone keeps the paper and tries later, so nothing piles up on a server that would not read it. `month_limit`: the month's Claude money is at
-`RECV_CLAUDE_USD`, for the app and the bot alike. A key that Claude refuses, an empty account, a model that is not there: the
-paper **is** taken and waits like a photo.
+`RECV_CLAUDE_USD`, for the app and the bot alike. A key that Claude refuses or that is no key (`papers.why` `key`): `reading_off` too since 0.50.0, with the words of `state.why`.
+An empty account, a model that is not there: the paper **is** taken and waits like a photo, for as long as it takes.
 
 ### Bounds
 
 | what | bound |
 |---|---|
 | a JPEG / a PDF / pages / the note / the «send» body | 4 MiB / 15 MiB / 10, a PDF only alone / 500 characters / 4096 bytes; the bridge checks again (7 MB a picture, 8000 pixels a side, 60 000 tokens a PDF) |
-| pages in flight | one a phone, two in all; a body is streamed to the disk, never held in memory. One whose body stops coming for 60 s is cut off (nothing kept, the slot free): a phone's path may die without a word |
+| pages in flight | one a phone, two in all; a body is streamed to the disk, never held in memory. One whose body stops coming for 60 s is cut off (nothing kept, the slot free): a phone's path may die without a word. One that keeps coming has 15 minutes (0.50.0; before: the server's 120 s and a bare 400), then 429 `busy` |
 | «send», `paper/say` and `say` in flight | one a phone, two in all: each takes a turn in the one queue that also makes the trips' messages |
 | «send» and `paper/say` | 30 in any 24 hours, all phones together; counted from the server's own files, so a restart resets nothing |
 | `say` | 60 in any 24 hours, counted the same way and apart; 1000 characters, 16 KiB |
@@ -285,18 +291,18 @@ paper **is** taken and waits like a photo.
 | changes by hand (`paper/ok`, `set`, `say`, `delete`, `me`, `health/mark`) | 60 a minute a phone; in memory |
 | `tg/in/up` | 256 MiB and 400 files |
 | free disk | `RECV_MIN_FREE` + 512 MiB |
-| pages that no «send» followed / a manifest the bridge never took | removed after 24 hours / after 14 days |
+| pages that no «send» followed / papers and words that the bridge never took | the oldest of over 24 hours go when `tg/in/up` is half full (the phone has them yet) / stay until they are read or he deletes them |
 | Claude | 3 billed requests a paper; the month under `RECV_CLAUDE_USD`, one limit for the app and the bot |
 | the list of all papers (`papers/index.json`) | 28 MiB; corrections by hand stop at 20 MiB, so a new paper always has room |
 | a known id / a failed row | 60 days / 7 days |
-| the proxy | 16 MB for `/api/app/v1/upload/page` (`Caddyfile`; an own nginx: README), 2 MB for every other path; 120 s a request |
+| the proxy | 16 MB for `/api/app/v1/upload/page` (`Caddyfile`; an own nginx: README), 2 MB for every other path; 120 s a request, a page 15 minutes |
 
 So a phone's key in the wrong hands can at most: change and delete the papers (the photos with them; only the server's backup brings those back), add 30 a day and 60 things said (to be deleted in the app or on the
 site; nothing in Telegram tells of them), read what is remembered of him and change it, use up the month's limit (a receipt is 3 to 7 cents), fill 256 MiB, and keep the owner's own phone from sending until that phone is taken away on «Машины».
 «Отключить» ends the key at once; what the phone handed over before is still read.
 
 On the disk (`lib/report_uploads.js`, `lib/report_store.js`): `tg/in/up/<id>-<i>.<jpg|pdf>` and, written last by «send», the manifest `tg/in/up/<id>.json`; the bridge
-only reads there. The receiver removes both once the bridge's job has its own copies or has ended, after it wrote the id into `papers/uploads.json`. More: PAPERS.md «From the app».
+only reads there. The receiver removes both once the paper is filed, or has failed and its pages, or the words of a typed correction, lie in `papers/unread`, after it wrote the id into `papers/uploads.json`. More: PAPERS.md «From the app».
 
 ## The table of the car's state
 
@@ -352,6 +358,8 @@ As «Reading»; without `car`, or with one that is not there, the car that drove
 
 ### `POST /api/app/v1/health/mark?car=`
 
+Without `?car=` and with two cars or more (since 0.50.0) the change is about the table that this phone got last from `GET health` without `?car=`: what he sees, also when the other car has driven since. Better name the car: `car` stands in every table. `car/card` likewise.
+
 `Authorization: Bearer <key>`, `Content-Type: application/json`, at most 4096 bytes. What he marks himself; it is on the server's disk before the answer.
 
 `id`: 32 lower-case hex, made before the first try and the same in every try. `rev`: of the answer he was looking at. One of `row: "oil"` or `rows: ["pads_front", "pads_rear"]` (at most 4; since 0.45.0 at most 8 for `interval`).
@@ -373,9 +381,9 @@ Answers:
 | 200 | the same with `known: true`, `said: null`: this `id` was taken before, or the mark was undone already. Treat as success |
 | 400 `bad_mark` / 404 `no_row`, `no_paper`, `no_mark` | our bug, or an app newer than the server; `retry: never` |
 | 409 `changed` | with `health`: the same row was marked elsewhere since `rev`. Show the new table, let him look, send again with a **new** `id` |
-| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`) and `text` in Russian to show at the field |
+| 422 `bad_value` | `field` (`date`, `km`, `months`, `next`, `set`, `on`, `row`; `car`: no `?car=`, the server knows two cars or more, and this phone has not been given a table without `?car=` since the server's start, or `rev` is ahead of that table, since 0.50.0) and `text` in Russian to show at the field |
 
-And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone), 503 `not_ready`, 500 `internal`. A mark needs
+And the usual ones: 401, 404 `no_reports` (later: no trips yet, or `?car=` names a car that is not there: a mark never goes to another one), 413 `too_large`, 415 `bad_content_type`, 429 `busy` (backoff; one count with the changes of papers, 60 a minute a phone; since 0.50.0 over 30 `undo` in 24 hours is a 429 `bad_value`, backoff, with `field` `do` and a `text` to show: its Retry-After is hours), 422 `bad_value` with `row` when the car has 1000 marks and none of them may go (a «Больше не спрошу» goes by itself, a work never does), 503 `not_ready`, 500 `internal`. A mark needs
 a connection; a try that got no answer is repeated with the same `id`.
 
 ### `POST /api/app/v1/car/card?car=`
@@ -406,5 +414,5 @@ The code, a key, a phone's name; of a paper its id, its note, a file's name or t
 is logged at most once a minute a word.
 
 This is about the lines of the receiver and the bridge. A proxy in front keeps a log of its own, and a page's address carries the paper's id (`?id=`), as a photo's
-carries its file (`paper?f=`): Caddy as shipped has no access log, but names the address in the error line of a 502 it makes itself (a page on its way while the receiver
-restarts); an own nginx writes every request line unless told not to (`access_log off;` in that `location`, as in the README's example). The id opens nothing without a key.
+carries its file (`paper?f=`): Caddy as shipped has no access log, and the lines of its own (a 502 while the receiver restarts) are written without the address (`Caddyfile`: `format
+filter`); an own nginx writes every request line unless told not to (`access_log off;`, as in the README's example). The id opens nothing without a key.

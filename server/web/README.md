@@ -25,6 +25,11 @@ For «Приборы» it draws eight dashboards for `car-demo`, one in every st
 «Документы» (`src/pages/papers.tsx`) has no made-up papers there yet: it shows how to switch it on.
 Its trip pages fetch map tiles from OpenStreetMap through the receiver; `RECV_TILES=off node dev/seed.cjs` keeps it offline.
 
+## «Данные»
+
+`/data` (`src/pages/data.tsx`): everything out as one archive, in, and away (server/KEEP.md). `src/components/erase.tsx` is the question before a deletion, with the site's password and a word; a trip's page and
+«Машины» use it too.
+
 ## «Машина и сроки»
 
 `/car/health?view=intervals` (`&row=<id>` opens a row, `&edit=1` the card's form), a second view of «Техсостояние» (`src/pages/car-health.tsx`):

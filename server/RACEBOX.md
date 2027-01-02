@@ -55,9 +55,14 @@ a right turn), GForceZ / VertAcc + up (1 g at rest), GyroZ + counter-clockwise; 
 
 Limits: 40 MiB a file (Caddy lets `/racebox/upload` through up to 50 MB, every other body 2 MB; the nginx example in
 README has the same `location`), 4 h of samples (more is cut, with a warning), lines of 4 KiB, 200 lines of extended
-header, 300 files a car. Measured (`racebox_check` §5): a 4 h session at 25 Hz (37 MB CSV) with a 4 h trip, by a receiver
+header, 300 files a car. Of a trip a million speeds are compared (`racebox_merge.js` `SPEEDS_MAX`: 27 h of driving at
+10 rows a second; the match then says `cut`, «сверено только её начало»), and of a file and a trip with long pauses the
+first day that they have in common (`racebox_sync.js` `spanMs`): a made-up trip may have any number, and it is asked for
+again after every start. Measured (`racebox_check` §5): a 4 h session at 25 Hz (37 MB CSV) with a 4 h trip, by a receiver
 under a 96 MB heap: upload and match 2.8 s, the merged CSV 2.0 s (47 MB), the process at most ~200 MB (its container
-has 256 MB). Parse, match and the making of a merged file run one at a time (`serial`); a merged file is written to
+has 256 MB). Parse, match and the making of a merged file run one at a time (`serial`), each with one of the two
+places of the server's room for what takes memory (`lib/turn.js` `memory`, KEEP.md): one page or one minute of a trip
+beside it, no more. The trip's minutes are read piece by piece (`trips.js eachPart`). A merged file is written to
 `racebox/tmp` first and sent from there outside the queue, so a slow or stalled download holds nothing but its file
 (and its socket goes after 2 min without reading). The upload itself must arrive within the receiver's
 `requestTimeout` (120 s, for every request): 40 MiB needs ~3 Mbit/s; from a phone on a slow uplink, use Wi-Fi.
@@ -76,7 +81,7 @@ speeds, per trip and boot, on the monotonic clock (which never steps):
 3. Fine, per candidate: in up to 60 windows of 120 s with the most speed change, the speeds' rate of change on a
    20 ms grid, r for lags within ±1.5 s, the peak refined by a parabola; the windows' lags fitted to a line (a, b) when
    there are 3 or more over 10 min or more (|b| ≤ 300 ppm), else their weighted mean.
-4. Judged on the whole overlap at 100 ms: r of the speeds, the car's speed scale (its speedometer reads a few % high),
+4. Judged on the whole overlap (a day at most) at 100 ms: r of the speeds, the car's speed scale (its speedometer reads a few % high),
    the residual after that scale, the moving time. The best judged r wins; within 0.0005 of it, the candidate closest
    to the car's clock.
 
@@ -122,10 +127,13 @@ CSV, not the VBO. RaceChrono recomputes G from GNSS when it imports VBO.
     racebox/<car>/<id>/info.json      { v, id, car, name, kind, sha256, bytes, uploaded, n, hz, t0, t1, fields, warnings }
     racebox/<car>/<id>/summary.json   { v, series (1 s min/max: speed, G), track (≤ 4000 points), stats }
     racebox/<car>/<id>/match.json     { v, at, trips: [{ trip, basis, start, end, q, boots: { <boot>: model } }], tried, car_series }
-    racebox/tmp/                      uploads on their way (emptied at start)
+    racebox/tmp/                      uploads on their way, and a file's folder until it is whole (emptied at start)
+
+The folder of a file is made in `tmp/` and renamed into its place whole (0.50.0). A folder without a usable `info.json` is on no page: the log names it
+at the start (`racebox_file`), and the same file sent again takes its place. One whose `info.json` cannot be read now is never replaced or deleted: `error`.
 
 Folders 0700, files 0600; JSON through `files.js writeAtomic`. Not counted in `RECV_MAX_BYTES` (the trips' cap); an
-upload is refused when the disk has less than `RECV_MIN_FREE` + 40 MiB free. A pruned trip leaves its RaceBox files:
+upload is refused when the disk has less than `RECV_MIN_FREE` + 40 MiB free. A deleted trip leaves its RaceBox files:
 their match drops it at the next sweep. The same bytes twice for a car is «уже загружен»; the same session for
 another car is that car's own file.
 

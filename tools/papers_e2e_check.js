@@ -106,7 +106,7 @@ const when = (ms) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Belgra
 /* ---------------- the pictures and what Claude reads in them ---------------- */
 
 /** A JPEG by its headers, 1200 x 900, with its name inside: the fake Claude reads that. */
-const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000)]);
+const jpg = (name) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]), Buffer.from('<' + name + '>'), crypto.randomBytes(5000).map((x) => (x === 0xff ? 0 : x)), Buffer.from([0xff, 0xd9])]);
 const pdf = (name) => Buffer.concat([Buffer.from('%PDF-1.7\n<' + name + '>'), crypto.randomBytes(3000)]);
 const page = (o) => Object.assign({ title: '', pages: [1], date: '', time: '', seller: '', currency: 'RSD', total: null, odometer_km: null, fuel: null, items: [], services: [], next_service: null, valid_until: '', unclear: '', doubts: [], said: [] }, o);
 const item = (name, type, qty, sum, orig) => ({ name, orig: orig || '', type, qty, sum });
@@ -201,7 +201,7 @@ function fakeTelegram() {
         if (s.away) return send(502, { ok: false, error_code: 502 });
         const body = JSON.parse(raw.toString('utf8') || '{}'), good = (result) => send(200, { ok: true, result });
         if (m[2] === 'getMe') return good({ id: 42, is_bot: true, username: 'catrec_test_bot' });
-        if (m[2] === 'getUpdates') { const l = s.updates.filter((u) => u.update_id >= (body.offset || 0)); return l.length ? good(l) : setTimeout(() => good([]), 10); }
+        if (m[2] === 'getUpdates') { s.asked = body.offset || s.asked || 0; const l = s.updates.filter((u) => u.update_id >= s.asked); return l.length ? good(l) : setTimeout(() => good([]), 10); }
         if (m[2] === 'getFile') { const x = s.files[Number(body.file_id.split('-')[1])]; return good({ file_id: body.file_id, file_path: x.path }); }
         if (m[2] !== 'sendMessage') return good(true);
         const x = { message_id: ++s.mid, date: Math.floor(NOW / 1000), chat: { id: body.chat_id, type: 'private' }, text: body.text };
@@ -414,7 +414,7 @@ async function checkWork(w) {
     await w.toldOf(TG.TEXTS.bound);
     w.tg.photo(jpg('work-1'));
     await w.toldOf(Told.off);
-    is([await w.papers(), w.cl.reqs.length], [{ state: { on: false, why: 'не задан ключ Claude (RECV_CLAUDE_KEY)', month: null, seen: true }, totals: [], papers: [], message: null }, 0], '1 without a key: said in the chat and on the page, nothing is asked');
+    is([await w.papers(), w.cl.reqs.length], [{ state: { on: false, why: 'не задан ключ Claude. Как исправить: README, раздел «Чеки по фото: ключ Claude по шагам»', month: null, seen: true }, totals: [], papers: [], message: null }, 0], '1 without a key: said in the chat and on the page, nothing is asked');
     await checkTypes(w, 'no key');
     await w.b.close();
     await w.bridgeUp();
@@ -559,7 +559,7 @@ async function checkPump(w) {
     const m3 = w.tg.photo(jpg('work-9'));
     await w.toldOf(Told.key);
     await until(async () => (await w.papers()).state.why, 'why it does not read');
-    is((await w.papers()).state.why, 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', '2 a key that is refused: the page says why');
+    is((await w.papers()).state.why, 'ключ Claude не подошёл. Как исправить: README, раздел «Чеки по фото: ключ Claude по шагам»', '2 a key that is refused: the page says why');
     await checkTypes(w, 'a refused key');
     w.cl.mode = null;
     await w.again();
@@ -589,11 +589,12 @@ async function checkApp(w) {
     w.cl.mode = 'hold';
     const id = await w.upload([p1, p2], 'NoteCanary из приложения\nи вторая строка'), j = await w.jobOf(id);
     await until(() => w.cl.reads().length === reads + 1, 'the request of the app\'s paper');
-    await until(() => !up().length, 'the hand-over goes once the bridge has its copies');
-    is([j.u, j.pages.map((p) => [p.f, p.mid, p.kind]), j.at, j.note, w.ups(), (await w.app('papers')).waiting], [[], [[null, null, 'photo'], [null, null, 'photo']], at, 'NoteCanary из приложения и вторая строка', [id], [{ id, state: 'waiting', text: null, sentText: when(at), pages: 2 }]],
-        '6 two pages and «send»: one job of the bridge with no message of Telegram behind it; the hand-over goes, its id is kept; the app has a row');
+    await until(() => w.jobs().find((x) => x.up === id).pages.every((p) => p.name), 'the bridge has its copies');
+    const ours = [id + '-1.jpg', id + '-2.jpg', id + '.json'];
+    is([j.u, j.pages.map((p) => [p.f, p.mid, p.kind]), j.at, j.note, w.ups(), (await w.app('papers')).waiting], [[], [[null, null, 'photo'], [null, null, 'photo']], at, 'NoteCanary из приложения и вторая строка', [], [{ id, state: 'waiting', text: null, sentText: when(at), pages: 2 }]],
+        '6 two pages and «send»: one job of the bridge with no message of Telegram behind it; the app has a row');
     const twice = [await w.send(id, 2, null), await w.page(id, 1, jpg('toll-9'))];
-    is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, []], '6 ... «send» and a page once more: known, nothing new');
+    is([twice.map((r) => [r.status, r.json]), jobsOf(id).length, up()], [[[200, { ok: true, id, known: true }], [200, { ok: true, known: true }]], 1, ours], '6 ... «send» and a page once more: known, nothing new; our copy stands until the paper is read');
     w.cl.mode = null;
     await w.again();
     const a = await w.done(id), n = a.n, q = w.cl.reads()[reads + 1], names = [n + '-1.jpg', n + '-2.jpg'], card = 'SellerCanary Putevi';
@@ -637,9 +638,8 @@ async function checkApp(w) {
     w.cl.mode = 'hold';
     const reads1 = w.cl.reads().length, say1 = upId(), r1 = await w.post('say', { id: pid, say: say1, text: 'пробег 9000 заново' });
     await until(() => w.cl.reads().length === reads1 + 1, 'the request of his words');
-    await until(() => !up().length, 'the hand-over of his words goes too');
     const hold = await of();
-    is([r1.status, r1.json, hold.busy, (await w.app('papers')).waiting, up()], [201, { ok: true }, 'Перечитываю', [], []], '6 his words: taken, the paper says that it is being read again');
+    is([r1.status, r1.json, hold.busy, (await w.app('papers')).waiting, up()], [201, { ok: true }, 'Перечитываю', [], [say1 + '.json']], '6 his words: taken, the paper says that it is being read again');
     w.cl.mode = null;
     await w.again();
     const c = await w.done(say1), qc = w.cl.reads().pop(), now1 = await of();
@@ -673,16 +673,25 @@ async function checkApp(w) {
     // a picture that the bridge refuses: said in the chat with the app's words, a row that says why
     const huge = jpg('huge-1'), asked = w.cl.reqs.length, at3 = NOW;
     huge.writeUInt16BE(9000, 9);
-    const id3 = await w.upload([huge]), words = 'слишком большая картинка';
+    const id3 = await w.upload([huge], 'снято издалека'), words = 'слишком большая картинка';
     await w.toldOf('Документ из приложения не прочитан: ' + words);
     await until(() => !up().length, 'the hand-over of a paper that failed goes too');
     is([jobsOf(id3).map((x) => [x.state, x.why, x.bills]), (await w.app('papers')).waiting, w.cl.reqs.length - asked, w.ups().indexOf(id3) >= 0], [[['failed', 'pixels', 0]], [{ id: id3, state: 'failed', text: words, sentText: when(at3), pages: 1 }], 0, true],
         '6 a picture of 9000 pixels: not asked, said in the chat with the app\'s words, the row says why');
+    const lost = (await w.get('/ui/api/papers')).json.unread, n3 = jobsOf(id3)[0].n;
+    is([lost, (await appReq(w.srv.port, w.key, 'GET', 'paper?f=' + n3 + '-1.jpg')).buf.equals(huge)], [[{ id: n3 + '-1', sentText: when(at3), why: words, note: 'снято издалека', pages: [{ href: '/ui/papers/' + n3 + '-1.jpg', pdf: false }] }], true], '6 ... and the picture itself is on the site until he deletes it');
+    // another one, without words; the app deletes it by its own id
+    const id5 = await w.upload([huge]), unread = async () => ((await w.get('/ui/api/papers')).json.unread || []).length;
+    await until(async () => await unread() === 2, 'the second one');
+    await checkTypes(w, 'papers that could not be read');
+    const n5 = jobsOf(id5)[0].n, gone5 = await w.post('delete', { id: id5 });
+    await until(() => { NOW += MIN; return !jobsOf(id5).length && !pile().some((x) => x.indexOf(n5 + '-') === 0); }, 'the bridge forgets it');
+    is([gone5.status, await unread(), list(w.file('papers', 'unread')).filter((x) => parseInt(x, 10) === n5), told().gone.indexOf(n5) >= 0], [200, 1, [], true], '6 ... one that could not be read deleted in the app by the upload\'s id: it is gone on both sides');
 
     // no chat bound: read all the same, the row becomes the paper, nothing is said
     await RC.formPost(w.srv, '/tg/unbind', {});
     await until(() => (readJ(w.file('tg', 'out', 'chat.json')) || {}).chat_id === null, 'the chat is unbound');
-    await sleep(200);
+    await until(() => w.tg.said.some((x) => /^Этот чат отвязан от сервера/.test(x.text)), 'the chat is told so');       // the last thing it hears
     const said = w.tg.said.length, p4 = jpg('shot-77'), id4 = await w.upload([p4]), j4 = await w.jobOf(id4);
     await until(async () => (await w.app('papers')).papers.some((x) => x.id === j4.n + '-1'), 'the app\'s paper without a chat');
     await until(() => told().seen >= j4.n && !up().length, 'the bridge is told of it');
@@ -743,7 +752,12 @@ async function checkSaid(w) {
     const no = {};
     for (const [k, t] of [['refused', 'откажи: ' + ODD], ['answer', 'сломай: ' + ODD]]) { const x = await tell(t); const e = await over(x); no[k] = [e.state, e.why, e.bills, (await row(x)).text, (await mine(x)).length]; }
     is(no, { refused: ['failed', 'refused', 1, 'Не вышло это разобрать. Скажи проще: что сделал и сколько вышло', 0], answer: ['failed', 'answer', 2, 'Так и не вышло записать. Скажи ещё раз', 0] }, '7 a refusal, a broken answer: a row in his own tone, no record');
-    is([oddIn(w.dir), oddLogs()], [[], []], '7 ... and not a word of it left');
+    // (nobody has the words but the server: they are on «Документы» until he deletes them there)
+    const heap = ((await w.papers()).unread || []).filter((x) => x.said);
+    await checkTypes(w, 'words that came to nothing');
+    is([heap.map((x) => [x.said, x.note.indexOf(ODD) >= 0]), oddIn(w.dir).every((f) => /^papers\/unread\/\d+\.json$/.test(f)), oddLogs()], [[[true, true], [true, true]], true, []], '7 ... the words of both stay on «Документы», and in no log');
+    for (const x of heap) await RC.formPost(w.srv, '/papers/delete', { id: x.id });
+    is([oddIn(w.dir), ((await w.papers()).unread || []).filter((x) => x.said).length, oddLogs()], [[], 0, []], '7 ... and not a word of it left once he has deleted them');
     const m = await tell('запомни, считаю в евро'), e1 = await over(m), said1 = (await row(m)).text, me = await w.app('me');
     is([e1.why, said1, me.tone, me.lines.map((x) => x.text).length], ['memory', 'Запомнил: Обычная валюта: EUR', 'mate', 1], '7 «запомни»: a row that says so, and a line of its own');
     const x2 = await tell('химчистка 120'), e2 = await over(x2);
@@ -852,8 +866,9 @@ async function checkSaid(w) {
 /** Each field of the papers' types came by. */
 function checkPlaces() {
     const want = [].concat(places(TYPES.Papers, 'Papers'), places(TYPES.Paper, 'Paper'), places(TYPES.PapersState, 'PapersState'), places(TYPES.CarService, 'CarService'), places(TYPES.CarHealth.props.service.type, 'CarHealth.service'), ['Tg.papers=some', 'Tg.sent[].kind=some']);
+    // (a group is bound only from before 0.50.0: report_check.js)
     // (never null here: a car's oil without an oil change is papers_check.js section 9's; a paper has no car only before the first trip)
-    const no = want.filter((x) => !SEEN.has(x) && ['CarService.oil=null', 'Paper.car=null'].indexOf(x) < 0);
+    const no = want.filter((x) => !SEEN.has(x) && ['CarService.oil=null', 'Paper.car=null', 'PapersState.group=some'].indexOf(x) < 0);
     ok(!no.length && want.length > 60, '3 every field of Papers, Paper, PapersState and CarService came with a value, and as null where it may be null (' + want.length + ')', no);
     const kinds = Object.keys(TYPES).length;
     ok(kinds > 25 && misfits({ on: 1, why: null, seen: true, more: 1 }, { name: 'PapersState' }, 'PapersState', new Set()).length === 3, '3 ... and the check itself sees a wrong type, a missing and an unknown field (' + kinds + ' types)');
@@ -995,6 +1010,7 @@ async function checkKills() {
     const M = sheets.length, S = things.length;
     const all = () => jobs().length >= N + M + S && !things.some((x) => inUp().indexOf(x.id + '.json') >= 0) && jobs().every((j) => (j.state === 'read' ? index().some((x) => x.n === j.n) && (!!j.up || sent().indexOf('paper-' + j.n) >= 0) : j.state === 'failed' && j.told === j.why));
     await until(all, 'every photo is read and answered', 40000);
+    await until(() => !inUp().length, 'the hand-overs are gone');
     await sleep(300);
     const by = msgs.map((m) => jobs().filter((j) => j.pages.length && j.pages[0].mid === m.message_id)), done = by.filter((l) => l.length === 1 && l[0].state === 'read').map((l) => l[0]);
     const mine = sheets.map((x) => jobs().filter((j) => j.up === x.id)), filed = sheets.filter((x, i) => mine[i].length === 1 && mine[i][0].state === 'read');

@@ -34,6 +34,8 @@ const Intervals = require('./intervals');
 const Card = require('./car_card');
 const Price = require('./fuel_price');
 const { thousands, plural, dateRu } = require('./report_text');
+const Shape = require('./shape');
+const { CAR_RE } = require('./format');
 
 const TH = Object.freeze({
     soonKm: 1000, soonDays: 30,           // «скоро»
@@ -685,7 +687,7 @@ function termSaid(head, id, T) {
 /** One mark as it is kept, or null. */
 function markOf(m) {
     const id = own(m, 'id'), what = own(m, 'do'), n = own(m, 'n'), get = (k) => { const v = own(m, k); return v === undefined ? null : v; };
-    if (!like(ID_RE, id) || DO.indexOf(what) < 0 || !whole(n, 1, 1e9) || !isNum(own(m, 'at'))) return null;
+    if (!like(ID_RE, id) || DO.indexOf(what) < 0 || !whole(n, 1, Shape.COUNT.max) || !isNum(own(m, 'at'))) return null;
     const x = { id, n, at: m.at, do: what, rows: rowsOk(own(m, 'rows')) ? m.rows.slice() : null };
     if (what === 'hide' && x.rows === null) return like(ASK_RE, own(m, 'ask')) ? Object.assign(x, { ask: m.ask, on: true }) : null;
     if (x.rows === null) return null;
@@ -698,11 +700,19 @@ function markOf(m) {
 
 function cleanMarks(v) {
     const list = (k, max) => { const l = own(v, k); return Array.isArray(l) ? l.slice(-max) : []; }, ids = (k) => list(k, TH.ids).filter((x) => like(ID_RE, x));
-    const out = { v: 1, n: whole(own(v, 'n'), 0, 1e9) ? v.n : 0, list: list('list', TH.marks).map(markOf).filter(Boolean), seen: ids('seen'), gone: ids('gone') };
+    const out = { v: 1, n: whole(own(v, 'n'), 0, Shape.COUNT.max) ? v.n : 0, list: list('list', TH.marks).map(markOf).filter(Boolean), seen: ids('seen'), gone: ids('gone') };
     out.told = list('told', TH.told).filter((t) => t && Rows.row(own(t, 'row')) && ['soon', 'due'].indexOf(own(t, 'level')) >= 0 && isNum(own(t, 'at'))).map((t) => Object.assign({ row: t.row, level: t.level, km: isNum(own(t, 'km')) ? t.km : null, day: isNum(own(t, 'day')) ? t.day : null, last: isNum(own(t, 'last')) ? t.last : null, which: like(/^[a-z+]{1,60}$/, own(t, 'which')) ? t.which : null, at: t.at, no: isNum(own(t, 'no')) ? t.no : null }, like(/^\d{1,6}\/\d{1,3}$/, own(t, 'every')) ? { every: t.every } : {}, own(t, 'lost') === true ? { lost: true } : {}));
     out.n = out.list.reduce((a, m) => Math.max(a, m.n), out.n);
     return out;
 }
+
+/** papers/marks.json as report_store.js writes it, each car's marks counted no further than an archive may bring them (shape.js COUNT). */
+const kept = Shape.obj({ n: Shape.whole(0, Shape.COUNT.start) }, { list: Shape.list(Shape.obj({ n: Shape.whole(1, Shape.COUNT.start), at: Shape.time }, { said: Shape.time }), TH.marks), seen: Shape.list(Shape.any, TH.ids), gone: Shape.list(Shape.any, TH.ids), told: Shape.list(Shape.obj({ at: Shape.time }), TH.told) });
+const soundFile = (v) => Shape.isObj(v) && v.v === 1 && Shape.dict(kept, 10000, CAR_RE)(v.cars);
+
+/** The marks with some more, at most TH.marks: he wrote each of them down, so none goes for another. null: they are too many, and he is told. */
+const fit = (list, more) => (list.length + more.length > TH.marks ? null : list.concat(more));
+const FULL_RU = 'Отметок уже ' + TH.marks + ', больше не помещается: отмените лишние';
 
 /**
  * One request of the app. c: { now, T: the table as it is, papers: the ids of the car's papers, again: (marks) => count() with them }.
@@ -712,7 +722,7 @@ function cleanMarks(v) {
 function mark(marks, body, c) {
     const no = (status, error, more) => ({ status, body: Object.assign({ ok: false, error, retry: 'never' }, more || {}), marks: null }), bad = (field, text) => no(422, 'bad_value', { field, text });
     const get = (k) => { const v = own(body, k); return v === undefined ? null : v; }, what = get('do'), today = dayNo(c.T.answer.today);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !like(ID_RE, get('id')) || !whole(get('rev'), 0, 1e9) || (what !== 'undo' && DO.indexOf(what) < 0)) return no(400, 'bad_mark');
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !like(ID_RE, get('id')) || !whole(get('rev'), 0, Shape.COUNT.max) || (what !== 'undo' && DO.indexOf(what) < 0)) return no(400, 'bad_mark');
     const fine = (status, next, said, more) => { const T = next ? c.again(next) : c.T; return { status, body: Object.assign({ ok: true, rev: (next || marks).n, said }, more || {}, { health: T.answer }), marks: next }; };
     if (marks.seen.indexOf(body.id) >= 0) return fine(200, null, null, { known: true });
     const seen = (m) => Object.assign({}, m, { n: marks.n + 1, seen: marks.seen.concat([body.id]).slice(-TH.ids) });
@@ -729,7 +739,11 @@ function mark(marks, body, c) {
     const one = get('row'), rows = one !== null ? [one] : get('rows'), x = { id: body.id, n: marks.n + 1, at: c.now, do: what };
     let keep = null;
     if (what === 'hide' && rows === null && like(ASK_RE, get('ask')) && body.ask.indexOf(CHANGED) === 0) return fine(201, null, 'Когда меняли? Откройте строку в таблице и отметьте «сделано» с датой');
-    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) return fine(201, seen(Object.assign({}, marks, { list: marks.list.concat([markOf(Object.assign(x, { ask: body.ask }))]).slice(-TH.marks) })), body.ask.indexOf(NEVER) === 0 ? 'Записал: не меняли' : 'Больше не спрошу', { mark: body.id });
+    if (what === 'hide' && rows === null && like(ASK_RE, get('ask'))) {
+        const list = fit(marks.list, [markOf(Object.assign(x, { ask: body.ask }))]);
+        if (!list) return bad('row', FULL_RU);
+        return fine(201, seen(Object.assign({}, marks, { list })), body.ask.indexOf(NEVER) === 0 ? 'Записал: не меняли' : 'Больше не спрошу', { mark: body.id });
+    }
     if (!rowsOk(rows, what === 'interval' ? 8 : 4)) return no(404, 'no_row');
     if (stale(rows)) return no(409, 'changed', { health: c.T.answer });
     x.rows = rows.slice();
@@ -772,7 +786,9 @@ function mark(marks, body, c) {
     const put = [];
     sets.forEach((s) => { for (let i = 0; i < s.rows.length; i += 4) put.push(Object.assign({}, s, { id: partId(x.id, put.length), rows: s.rows.slice(i, i + 4) })); });
     const same = [].concat(...put.map((y) => marks.list.filter((m) => what !== 'done' && what !== 'checked' && m.do === what && m.rows && m.rows.join() === y.rows.join()).slice(0, -4)));
-    const next = seen(Object.assign({}, marks, { list: marks.list.filter((m) => same.indexOf(m) < 0).concat(put.map(markOf)).slice(-TH.marks) })), name = rows.map((r) => Rows.row(r).short).join(', ');
+    const list = fit(marks.list.filter((m) => same.indexOf(m) < 0), put.map(markOf));
+    if (!list) return bad('row', FULL_RU);
+    const next = seen(Object.assign({}, marks, { list })), name = rows.map((r) => Rows.row(r).short).join(', ');
     const said = what === 'hide' ? (x.on ? 'Убрал из таблицы: ' : 'Вернул в таблицу: ') + name : what === 'mute' ? (x.on ? 'Не буду напоминать: ' : 'Буду напоминать: ') + name : what === 'checked' ? 'Записал, проверено: ' + name : null;
     if (said) return fine(201, next, said, { mark: x.id });
     if (what === 'interval') return fine(201, next, rows.length === 1 ? termSaid(x.km === null && x.months === null ? 'Вернул как было: ' : 'Записал: ', rows[0], c.again(next)) : x.km === null && x.months === null ? 'Вернул как было: ' + namesRu(rows) : 'Записал: ' + setRu(x) + (sets.length > 1 ? keep === 'km' ? ', по пробегу как было' : ', по времени как было' : ''), { mark: x.id });
@@ -823,4 +839,4 @@ function sheet(T, o) {
     return out.length > 1 ? out.join('\n') : null;
 }
 
-module.exports = { count, changed, remind, undelivered, mark, intervals, together, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };
+module.exports = { soundFile, count, changed, remind, undelivered, mark, intervals, together, cleanMarks, sheet, TH, dayNo, dayStr, addMonths, agoRu };

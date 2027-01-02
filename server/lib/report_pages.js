@@ -30,7 +30,16 @@ const BmwText = require('./bmw_text');
 
 const esc = S.esc;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
+const { HELP, PARTS } = require('./help');
+/** Under what a page counts with, when older rows lie in the files of their years (older.js). */
+const OLDER_TRIPS = 'Давление и расход считаются по последней тысяче поездок. Более ранние строки истории сервер хранит в архиве по годам, они входят в «Скачать всё».';
+const OLDER_FAULTS = 'Здесь ошибки, которые есть сейчас или исчезли не раньше месяца назад. Остальные сервер хранит в архиве по годам, они входят в «Скачать всё».';
 const PULSE_STALE_MS = 15 * 60000;
+/** Another program reads the bot's messages (status.json `conflict`: when Telegram said so last): shown for an hour after. */
+const inConflict = (st, now) => isNum(st.conflict) && Math.abs(now - st.conflict) < 3600000;
+const TG_CONFLICT = 'Сообщения этого бота читает ещё одна программа с тем же токеном: часть ваших фото и команд до сервера не доходит. Остановите её (например, старый сервер). ' +
+    'Если такой нет, токен знает кто-то чужой: получите у @BotFather новый. ' + HELP.token;
+const TG_GROUP = 'Привязана группа: отчёты приходят в неё, но команды, чеки и цены из группы не принимаются, их мог бы прислать любой её участник. Нажмите «Отвязать» и привяжите личный чат с ботом.';
 const EMPTY = 'Разгонов пока нет. 0–100 с места и 80–120 замеряет сама машина (Cat Clusters 0.31 и новее), в поездках старых версий их находит сервер.';
 const CAR_NOTE = '«Машина» — время замерила сама машина; без пометки — сервер нашёл разгон в записи поездки.';
 const SKIP_RU = {
@@ -124,31 +133,34 @@ const MSG = {
     unbind: 'Чат отвязан. Через несколько секунд мост перестанет туда писать.',
     test: 'Пробное сообщение поставлено в очередь.',
     nochat: 'Чат не привязан: сначала получите код и отправьте его боту.',
-    nodir: 'Нет доступа к папке data/tg на сервере. На сервере: sudo chown -R 1000:1000 data',
-    error: 'Не получилось записать файл на сервере. Подробности: docker compose logs receiver'
+    nodir: 'У сервера нет доступа к папке обмена с Telegram. Ваши поездки и документы это не трогает. ' + HELP.rights,
+    error: 'Не получилось записать файл на сервере. То, что было, цело. ' + HELP.journal
 };
 
 /** /car after a button (?m=): the wheels', and those of the block «По данным BMW» (bmw_text.js MSG: bmw_connect, bmw_busy, ...). */
 const CAR_MSG = Object.assign({
     wheels: 'Готово, отмечено.',
+    wheelsfull: 'Не отмечено: смен колёс уже ' + Health.TH.marks + ', больше сервер не хранит. Все прежние отметки на месте.',
     undo: 'Отметка снята, давление считаю как раньше.',
     notrip: 'Такой поездки нет. Обновите страницу и выберите ещё раз.',
     nomark: 'Этой отметки уже нет.',
     nocar: 'Такой машины нет.',
-    norep: 'Нет доступа к папке data/reports на сервере. На сервере: sudo chown -R 1000:1000 data',
+    norep: 'У сервера нет доступа к папке с отчётами. Они не удалены. ' + HELP.rights,
     error: MSG.error
 }, BmwText.MSG);
 /** /papers after a button (?m=). */
 const PAPER_MSG = {
     deleted: 'Удалил.',
     nopaper: 'Этого документа уже нет.',
+    broken: 'Список документов на сервере был повреждён. Сервер отложил его и ничего из него не удалил, а здесь то, что удалось собрать заново. Фотографии целы. Повреждённая копия лежит, пока вы сами не удалите её на странице «Данные». ' + HELP.broken,
+    full: 'Список документов полон, в нём ' + Papers.KEEP + '. Новые документы ждут и не пропадут, но здесь не появятся, пока вы не удалите ненужные.',
     norep: CAR_MSG.norep,
     error: MSG.error
 };
 /** Why the bridge reads no photos (its status.json papers.why). */
 const READ_WHY = {
-    no_key: 'не задан ключ Claude (RECV_CLAUDE_KEY)', key: 'ключ Claude не подошёл, проверьте RECV_CLAUDE_KEY на сервере', model: 'модель Claude недоступна этому ключу',
-    money: 'на счёте Claude кончились деньги или упёрлись в лимит', limit: 'лимит на этот месяц исчерпан (RECV_CLAUDE_USD)'
+    no_key: 'не задан ключ Claude. Как исправить: README, раздел «' + PARTS.claude + '»', key: 'ключ Claude не подошёл. Как исправить: README, раздел «' + PARTS.claude + '»', model: 'модель Claude недоступна этому ключу',
+    money: 'на счёте Claude кончились деньги или упёрлись в лимит', limit: 'лимит на этот месяц исчерпан'
 };
 /** ... for the phone app, where they stand after a colon: who holds the phone knows of no bridge and may have no Telegram. */
 const APP_WHY = {
@@ -184,6 +196,7 @@ function make(o) {
     /** The Telegram line of a report, plain text (the trip page escapes it; the new page's JSON carries it as is). */
     async function tgText(rep) {
         const q = rep.queued;
+        if (q && q.copy) return 'Сообщение в Telegram: об этой дороге уже было, по второй записи.';
         if (!q || typeof q.id !== 'string') {
             return 'Сообщение в Telegram: не отправлялось' + (SKIP_RU[rep.tg_skip] ? ' (' + SKIP_RU[rep.tg_skip] + ')' : '') + '.';
         }
@@ -204,13 +217,13 @@ function make(o) {
         const ready = o.readiness(view, now, o.waitH);
         let b = '<h2>Отчёт</h2><div class="box">';
         if (!rep || rep.v !== 1) {
-            b += ready ? '<p class="muted">Отчёт считается: обновите страницу через минуту.</p>'
-                : '<p>Отчёт появится, когда придёт последний сегмент (или через ' + o.waitH + ' ч).</p>';
+            b += ready ? '<p class="muted">' + (await o.leftOf(car) > 1 ? X.counting(await o.leftOf(car)) : 'Отчёт считается: обновите страницу через минуту.') + '</p>'
+                : '<p>Отчёт появится, когда придёт конец записи (или через ' + o.waitH + ' ч).</p>';
             return b + '</div>';
         }
-        if (!o.sameSegs(rep.basis, o.basisOf(view))) b += '<p class="muted">Пришли ещё сегменты: отчёт скоро пересчитается.</p>';
-        else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается по новым правилам.</p>';
-        if (rep.complete === 'partial') b += '<p class="muted">Часть сегментов не дошла: отчёт по тому, что есть.</p>';
+        if (!o.sameSegs(rep.basis, o.basisOf(view))) b += '<p class="muted">Пришла ещё часть записи: отчёт скоро пересчитается.</p>';
+        else if (!o.sameBasis(rep.basis, o.basisOf(view))) b += '<p class="muted">Отчёт скоро пересчитается.' + (await o.leftOf(car) > 1 ? ' ' + X.counting(await o.leftOf(car)) : '') + '</p>';
+        if (rep.complete === 'partial') b += '<p class="muted">Часть записи не дошла: отчёт по тому, что есть.</p>';
         (rep.warnings || []).forEach((w) => { b += '<p class="warn">⚠ ' + esc(X.warnText(w)) + '</p>'; });
         X.refuelsOf(rep).forEach((r) => { b += '<p>' + esc(X.refuelText(r)) + '</p>'; });
         const md = modeShares(rep.modes);
@@ -262,8 +275,9 @@ function make(o) {
         v.tyres.verdict = said.length ? said.join('. ') : null;
         // bmw: the car between the trips as BMW tells it, with BMW's own times; null for another car than the one that drove last. faults: what the car read
         // out of its own memory, where the block has no list to hold it
-        const bmw = await o.bmw.view(car);
-        return Object.assign({ message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : o.waiting(await rs.index(car), car, 0).length }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
+        const bmw = await o.bmw.view(car), past = car === null ? {} : await rs.olderOf(car);
+        const older = (past.trips ? [OLDER_TRIPS] : []).concat(past.faults ? [OLDER_FAULTS] : []);
+        return Object.assign(older.length ? { older } : {}, { message: msgOf(CAR_MSG, m), cars, car, counting: car === null ? 0 : await o.leftOf(car) }, v, { service: await serviceData(car).catch(() => null), faults: bmw && bmw.faults ? null : await o.bmw.carOwn(car), bmw });
     }
 
     /**
@@ -379,7 +393,7 @@ function make(o) {
         b += (first ? bmw : '') + (d.car === null ? '<p>Поездок пока нет: давление и расход появятся после первых поездок.</p>' :
             d.counting ? '<p>' + X.COUNTING + d.counting + '.</p>' : tyresHtml(d) + fuelHtml(d));
         // while a button is being done or BMW's code waits, the page reads itself again
-        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (d.faults ? '<h2>' + esc(BmwText.LABEL.faultsOwn) + '</h2>' + o.bmw.faultsHtml(d.faults) : '') + (first ? '' : bmw), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
+        H.sendHtml(res, 200, ui.page('Состояние', b + (await headHtml(d.car)) + serviceHtml(d.service) + (d.faults ? '<h2>' + esc(BmwText.LABEL.faultsOwn) + '</h2>' + o.bmw.faultsHtml(d.faults) : '') + (first ? '' : bmw) + (d.older || []).map((x) => '<p class="muted">' + esc(x) + '</p>').join(''), d.bmw && d.bmw.busy ? '<meta http-equiv="refresh" content="5">' : ''));
     }
 
     /* ---------------- /car/health ---------------- */
@@ -391,14 +405,15 @@ function make(o) {
     }
 
     /** «Техсостояние» for the page: the app's answer, and the cars to choose from. */
-    async function tableData(want) {
-        return Object.assign({ cars: await rs.cars() }, await o.health(want));
+    const tableData = async (want) => tableOf(await o.health(want));
+    async function tableOf(d) {
+        return Object.assign({ cars: await rs.cars() }, d, { counting: d && d.car ? await o.leftOf(d.car) : 0 });
     }
 
     /** The old page: every row with its last time and its next one, the history folded. The words are all health.js's. */
     async function health(req, res, url) {
         const d = await tableData(url.searchParams.get('car')), small = (l) => l.map((s) => '<br><span class="muted">' + esc(s) + '</span>').join('');
-        let b = '<h1>Техсостояние</h1><p><b>' + esc(d.head) + '</b></p>';
+        let b = '<h1>Техсостояние</h1>' + (d.counting ? '<p class="box">' + X.counting(d.counting) + '</p>' : '') + '<p><b>' + esc(d.head) + '</b></p>';
         if (d.cars.length > 1) b += '<p>' + d.cars.map((c) => (c === d.car ? '<b>' + esc(c) + '</b>' : '<a href="/car/health?car=' + esc(c) + '">' + esc(c) + '</a>')).join(' · ') + '</p>';
         [d.odo && 'Пробег ' + X.odoText(d.odo) + ' на ' + X.dateRu(d.odo.date), d.bmw && d.bmw.text, d.visit && d.visit.text].filter(Boolean).forEach((s) => { b += '<p class="muted">' + esc(s) + '</p>'; });
         d.asks.forEach((a) => { b += '<p class="box">' + esc(a.text) + ' <span class="muted">Ответить можно в приложении</span></p>'; });
@@ -418,13 +433,16 @@ function make(o) {
 
     /* ---------------- /papers ---------------- */
 
+    /** A group is bound: what is sent there is not read, only what comes from the app. */
+    async function inGroup() { const c = await rs.readTgChat(); return c && Number(c.chat_id) < 0 ? { group: true } : {}; }
+
     /** Whether photos are read (app: in the phone app's words), by the bridge's status.json: { on, why: words | null, month: '1,24 $ из 10 $' | null, seen: the bridge ran }; on with a why: they wait. */
     async function readingData(app) {
         const st = await rs.readTgStatus(), p = st && st.papers && typeof st.papers === 'object' ? st.papers : null, on = !!(p && st.on === true && p.on === true);
         const quiet = !!st && !(cfg.now() - st.at <= PULSE_STALE_MS);             // (no time in it: the same)
         const words = app ? APP_WHY : { off: 'Telegram выключен', quiet: 'мост Telegram не отвечает' };
         const usd = (v) => (isNum(v) && v >= 0 && v < 1e6 ? Price.exact(v, 'USD') : null), spent = p && usd(p.month_usd), limit = p && usd(p.limit_usd);
-        return { on, why: st && st.on !== true ? words.off : quiet ? words.quiet : p ? msgOf(app ? APP_WHY : READ_WHY, p.why) || msgOf(READ_WHY, p.why) : null, month: on && spent && limit ? spent + ' из ' + limit : null, seen: !!st };
+        return { on, why: st && st.on !== true ? words.off : quiet ? words.quiet : p ? msgOf(app ? APP_WHY : READ_WHY, p.why) || msgOf(READ_WHY, p.why) : null, month: on && spent && limit ? spent + ' из ' + limit : null, seen: !!st, ...(app ? {} : await inGroup()) };
     }
 
     function paperData(v) {
@@ -490,7 +508,11 @@ function make(o) {
     /** «Документы» as data; m: ?m=. */
     async function papersData(m) {
         const list = sorted(await o.papers.looks());
-        return { state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m) };
+        const lost = (await o.papers.unread()).map((x) => ({
+            id: x.said ? x.n + '-1' : x.pages[0].replace(/\.[a-z]+$/, ''), sentText: when(x.at), why: x.said ? 'Так и не вышло записать' : msgOf(Paper.WHY_RU, x.why) || Paper.WHY_RU.answer, note: x.note, ...(x.said ? { said: true } : {}),
+            pages: x.pages.map((f) => ({ href: '/ui/papers/' + f, pdf: /\.pdf$/.test(f) }))
+        }));
+        return Object.assign({ state: await readingData(), totals: totalsOf(list), papers: list.map(paperData), message: msgOf(PAPER_MSG, m || (await rs.papAside() ? 'broken' : rs.papFull ? 'full' : '')) }, lost.length ? { unread: lost } : {});
     }
 
     /** «Документы» for the app: the same list with paperApp's members. */
@@ -508,9 +530,9 @@ function make(o) {
     async function papers(req, res, url) {
         const d = await papersData(url.searchParams.get('m')), s = d.state;
         let b = '<h1>Документы</h1>' + (d.message ? '<p class="box">' + esc(d.message) + '</p>' : '') +
-            '<p class="muted">Чтение фото: ' + esc((s.why || (s.on ? 'работает' : 'выключено')) + (s.month ? '. За месяц ' + s.month : '')) + '.' +
+            '<p class="muted">Чтение фото: ' + esc((s.why || (s.on ? s.group ? 'работает для фото из приложения, из группы в Telegram фото не беру' : 'работает' : 'выключено')) + (s.month ? '. За месяц ' + s.month : '')) + '.' +
             (/Telegram/.test(s.why || '') ? ' Подробности на странице <a href="/tg">Telegram</a>.' : '') + '</p>';
-        if (!d.papers.length) b += '<p>Документов пока нет. Пришлите боту в Telegram фото чека или заказ-наряда, можно PDF.</p>';
+        if (!d.papers.length) b += '<p>Документов пока нет. ' + (s.group ? 'Сначала привяжите личный чат с ботом вместо группы, потом пришлите ему фото чека или заказ-наряда, можно PDF.' : 'Пришлите боту в Telegram фото чека или заказ-наряда, можно PDF.') + '</p>';
         d.totals.forEach((t) => {
             b += '<h2>' + t.year + '</h2><div class="box"><dl>' + t.rows.map((r) => '<dt>' + esc(r.label) + '</dt><dd>' + esc(r.sums.join(' + ') || '—') + ' <span class="muted">(' + r.n + ')</span></dd>').join('') + '</dl></div>';
         });
@@ -522,7 +544,14 @@ function make(o) {
                 (p.items.length ? '<ul>' + p.items.map((i) => '<li>' + esc(i.name + (i.qty ? ' × ' + i.qty : '') + (i.sum ? ' — ' + i.sum : '')) + '</li>').join('') + '</ul>' : '') +
                 line('Сделано', p.services.join(', ')) + line('Следующее ТО', p.next) + line('Действует до', p.until) + line(p.src === 'say' ? 'Заметка' : 'Вы написали', p.note) + p.warn.map((w) => '<p class="warn">⚠ ' + esc(w) + '</p>').join('') +
                 '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
-                '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + ' Вернуть будет нельзя.</p>' +
+                '<details><summary>Удалить</summary><p>' + (p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?') + (d.papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href))) ? ' Фото останется: на нём есть ещё один документ.' : '') + ' Вернуть будет нельзя.</p>' +
+                '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
+        });
+        if (d.unread) b += '<h2>Не прочитано</h2><p class="muted">Фото и слова, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>';
+        (d.unread || []).forEach((p) => {
+            b += '<div class="box"><p>' + esc(p.sentText + ': ' + p.why) + '</p>' + (p.note ? '<p>' + (p.said ? 'Ваши слова: ' : 'Вы написали: ') + esc(p.note) + '</p>' : '') +
+                '<p>' + p.pages.map((x, i) => '<a href="' + esc(x.href) + '">' + (x.pdf ? 'PDF' : 'Фото') + (p.pages.length > 1 ? ' ' + (i + 1) : '') + '</a>').join(' · ') + '</p>' +
+                '<details><summary>Удалить</summary><p>Удалить ' + (p.said ? 'эти слова' : 'эти фото') + '? Вернуть будет нельзя.</p>' +
                 '<form method="post" action="/papers/delete"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Да, удалить</button></form></details></div>';
         });
         H.sendHtml(res, 200, ui.page('Документы', b));
@@ -549,7 +578,8 @@ function make(o) {
     async function records(req, res) {
         const cars = await rs.cars();
         const many = cars.length > 1;
-        let b = '<h1>Рекорды</h1>';
+        const left = await o.leftOf(null);
+        let b = '<h1>Рекорды</h1>' + (left ? '<p class="box">' + X.counting(left) + '</p>' : '');
         let shown = 0;
         for (const car of cars) {
             const rec = await rs.readRecords(car);
@@ -601,16 +631,16 @@ function make(o) {
         const st = await rs.readTgStatus();
         if (!o.dirsOk().tg) b += '<p class="warn">' + esc(MSG.nodir) + '</p>';
         if (!st || st.on !== true) {
-            if (st && st.why === 'bad_token') b += '<p class="warn">Telegram не принял токен: проверьте RECV_TG_TOKEN в файле .env на сервере, затем docker compose up -d</p>';
+            if (st && st.why === 'bad_token') b += '<p class="warn">Telegram не принял токен бота. ' + HELP.token + '</p>';
             else {
-                b += '<p>Telegram выключен. Чтобы включить: создайте бота у @BotFather, впишите его токен в файл .env на сервере строкой RECV_TG_TOKEN=..., затем docker compose up -d</p>';
+                b += '<p>Telegram выключен. Как включить: README, раздел «' + PARTS.telegram + '».</p>';
             }
             return H.sendHtml(res, 200, ui.page('Telegram', b));
         }
         if (!isNum(st.at) || now - st.at > PULSE_STALE_MS) {
-            b += '<p class="warn">Мост Telegram не отвечает' + (isNum(st.at) ? ' с ' + when(st.at) : '') + '. Сообщения ждут в очереди. На сервере: docker compose ps tg; docker compose logs tg</p>';
+            b += '<p class="warn">Мост Telegram не отвечает' + (isNum(st.at) ? ' с ' + when(st.at) : '') + '. Сообщения ждут в очереди. ' + HELP.silent + '</p>';
         } else if (st.why === 'connecting') {
-            b += '<p class="warn">Мост запущен, но связи с Telegram пока нет. Сообщения ждут в очереди. На сервере: docker compose logs tg</p>';
+            b += '<p class="warn">Мост запущен, но связи с Telegram пока нет. Сообщения ждут в очереди. Если так долго: README, раздел «' + PARTS.silent + '».</p>';
         }
         const bot = typeof st.bot === 'string' && /^[A-Za-z0-9_]{3,64}$/.test(st.bot) ? st.bot : null;
         if (bot) b += '<p>Бот: @' + esc(bot) + '</p>';
@@ -639,6 +669,8 @@ function make(o) {
             b += '<form method="post" action="/tg/code"><button>Получить код</button></form>';
         }
         if (st.last_err === 'blocked') b += '<p class="warn">Бот заблокирован в чате: разблокируйте его в Telegram.</p>';
+        if (inConflict(st, now)) b += '<p class="warn">' + esc(TG_CONFLICT) + '</p>';
+        if (bound && Number(chat.chat_id) < 0) b += '<p class="warn">' + esc(TG_GROUP) + '</p>';
         const sent = await rs.readTgSent();
         const list = sent && Array.isArray(sent.sent) ? sent.sent.slice(-5).reverse() : [];
         if (list.length) {
@@ -677,7 +709,7 @@ function make(o) {
     async function tripData(car, trip, view) {
         const rep = await rs.readReport(car, trip);
         const ready = o.readiness(view, cfg.now(), o.waitH);
-        if (!rep || rep.v !== 1) return { state: ready ? 'computing' : 'wait', waitH: o.waitH };
+        if (!rep || rep.v !== 1) return { state: ready ? 'computing' : 'wait', waitH: o.waitH, counting: await o.leftOf(car) };
         const runs = Array.isArray(rep.runs) ? rep.runs : [];
         const bestOk = {};
         ['0-100', '80-120'].forEach((k) => { bestOk[k] = C.bestRun(runs, k, true); });
@@ -686,7 +718,7 @@ function make(o) {
         const anyTyre = ['start', 'end', 'med'].some((k) => ty[k] && W.some((w) => isNum(ty[k][w])));
         const pick = (obj) => (obj ? W.reduce((a, w) => { a[w] = isNum(obj[w]) ? obj[w] : null; return a; }, {}) : null);
         return {
-            state: 'ok',
+            state: 'ok', counting: await o.leftOf(car),
             stale: !o.sameSegs(rep.basis, o.basisOf(view)) ? 'segs' : !o.sameBasis(rep.basis, o.basisOf(view)) ? 'rules' : null,
             partial: rep.complete === 'partial',
             warnings: (rep.warnings || []).map((w) => X.warnText(w)),
@@ -727,7 +759,7 @@ function make(o) {
                 })
             });
         }
-        return { cars: out, empty: EMPTY, carNote: CAR_NOTE };
+        return { cars: out, counting: await o.leftOf(null), empty: EMPTY, carNote: CAR_NOTE };
     }
 
     /** «Telegram» as data; m: the message code after a button (as /tg?m=). */
@@ -744,6 +776,8 @@ function make(o) {
         out.bot = typeof st.bot === 'string' && /^[A-Za-z0-9_]{3,64}$/.test(st.bot) ? st.bot : null;
         const chat = await rs.readTgChat();
         const bound = chat && chat.chat_id !== null && chat.chat_id !== undefined;
+        if (inConflict(st, now)) out.conflict = TG_CONFLICT;
+        if (bound && Number(chat.chat_id) < 0) out.group = TG_GROUP;
         out.bound = bound ? { tail: String(Math.abs(Number(chat.chat_id)) || '').slice(-4), since: isNum(chat.bound_at) ? chat.bound_at : null } : null;
         if (!bound) {
             const c = o.code();
@@ -760,7 +794,7 @@ function make(o) {
         return out;
     }
 
-    return { tripBox, car, health, papers, records, tg, data: { trip: tripData, car: carData, table: tableData, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
+    return { tripBox, car, health, papers, records, tg, data: { trip: tripData, car: carData, table: tableData, tableOf, papers: papersData, appPapers, appPaper, records: recordsData, tg: tgData } };
 }
 
 module.exports = { make, SKIP_RU, FAIL_RU, MSG, CAR_MSG, PAPER_MSG, MODE_RU, PULSE_STALE_MS, EMPTY, CAR_NOTE, TEMP_NOTE, modeName, modeShares };

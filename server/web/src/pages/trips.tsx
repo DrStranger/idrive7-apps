@@ -59,6 +59,7 @@ function groups(trips: TripRow[]) {
 function Tags({ t }: { t: TripRow }) {
   return (
     <>
+      {t.copy && <span className="tag">копия</span>}
       {!t.final && <span className="tag">в пути</span>}
       {t.missing.length > 0 && <span className="tag tag-warn">пропуск {ranges(t.missing)}</span>}
     </>
@@ -124,7 +125,7 @@ export default function TripsPage() {
   if (loading && !data) return <Loading rows={6} />;
   const d = data!;
   const pct = d.disk.pct ?? 0;
-  const last = d.trips.find((t) => t.start !== null);
+  const last = d.trips.find((t) => t.start !== null && !t.copy);
   return (
     <>
       <PageHeader kicker="Журнал поездок" title="Поездки" sub={d.total ? d.total + ' ' + plural(d.total, 'поездка', 'поездки', 'поездок') + ' на сервере · последняя ' + (last ? ago(last.start) : '—') : 'Пока пусто'} />
@@ -141,7 +142,11 @@ export default function TripsPage() {
         )}
         {pct >= 100 ? (
           <Note tone="warn" title="Место для поездок кончилось">
-            Новые сегменты не принимаются (RECV_MAX_BYTES).
+            Новые не принимаются. Машина хранит их у себя, но места в ней только на несколько часов езды: потом самые старые из них пропадут. Удалите ненужные поездки или дайте серверу больше места, и машина пришлёт то, что ждёт. Как исправить: README, раздел «Мало места».
+          </Note>
+        ) : d.disk.over?.length ? (
+          <Note tone="warn" title={'Новые поездки не принимаются от: ' + d.disk.over.join(', ')}>
+            Своя часть места занята, остаток придержан для других машин. Эта машина хранит новые поездки у себя, но места в ней только на несколько часов езды: потом самые старые из них пропадут. Удалите ненужные поездки или дайте серверу больше места, и машина пришлёт то, что ждёт. Как исправить: README, раздел «Мало места».
           </Note>
         ) : pct >= 80 ? (
           <Note tone="warn" title="Место для поездок почти кончилось" />
@@ -200,7 +205,7 @@ export default function TripsPage() {
             <section key={g.key}>
               <div className="label border-hair flex items-baseline gap-3 border-b pt-7 pb-2.5">
                 <span className="!text-[#c9ccd1]">{g.title}</span>
-                <span className="font-mono tracking-normal normal-case">{num(g.list.reduce((a, t) => a + (t.km || 0), 0), 1)} км</span>
+                <span className="font-mono tracking-normal normal-case">{num(g.list.reduce((a, t) => a + (t.copy ? 0 : t.km || 0), 0), 1)} км</span>
               </div>
               {g.list.map((t) => (
                 <TripLine key={t.car + t.trip} t={t} thumb={thumbs[t.car + '/' + t.trip]} many={d.manyCars} />

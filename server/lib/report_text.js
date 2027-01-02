@@ -38,6 +38,8 @@ const NO_TYRES = 'Машина не передаёт давление или т�
 const NO_FUEL = 'Уровень топлива неизвестен: расход не посчитать';
 const GAP = 'Заправка прошла без записи: расход этого бака не посчитать';
 const COUNTING = 'Сервер считает старые поездки: осталось ';
+/** While trips are being counted (again): what is not whole yet, and how much is left. */
+const counting = (n) => 'Сервер пересчитывает поездки: осталось ' + thousands(n) + '. Пока он не закончит, рекорды, пробег работ и расход топлива могут быть неполными.';
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const isInt = (v, lo, hi) => typeof v === 'number' && Math.floor(v) === v && v >= lo && v <= hi;
 
@@ -175,7 +177,7 @@ function concerns(v) {
         };
         add('sums ' + [l, u, s].join(' '), odd1 + ', проверьте', ask);
     }
-    if (v.refuel && f.perL !== null && !v.price && !v.typed) add('price ' + f.perL + ' ' + cur, 'Цена литра не похожа на настоящую: к заправке не записал');
+    if (v.refuel && f && f.perL !== null && !v.price && !v.typed) add('price ' + f.perL + ' ' + cur, 'Цена литра не похожа на настоящую: к заправке не записал');
     if (v.misfit !== null) {
         const then = odoText({ km: v.misfit, est: true }), others = (wide ? wide.values : []).filter((x) => x !== p.odo).slice(0, 1);
         add(odoKey(p.odo), (aloud ? 'Пробег' : 'Пробег на бумаге') + ' не похож на машину: тогда было ≈' + then, {
@@ -420,7 +422,7 @@ function make(opts) {
         if (temps.length) lines.push(temps[0].charAt(0).toUpperCase() + temps[0].slice(1) + (temps.length > 1 ? ' · ' + temps.slice(1).join(' · ') : ''));
         (r.warnings || []).forEach((w) => lines.push('⚠ ' + warnText(w)));
         if (!(o2 && o2.fuel === false)) refuelsOf(r).forEach((x) => lines.push(refuelText(x)));
-        if (r.complete === 'partial') lines.push('Часть сегментов не дошла');
+        if (r.complete === 'partial') lines.push('Часть записи не дошла');
         const l = link(r);
         let text = lines.join('\n');
         if (l) {
@@ -453,4 +455,4 @@ function make(opts) {
     return { message, fuelMessage, priceMessage, paperMessage, healthMessage, concerns, summaryMessage, status, dayTime, shortTime, hm, day, utc, runText, link, parts, HELP, NONE };
 }
 
-module.exports = { make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, openConcerns, confirmed, odoKey, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };
+module.exports = { counting, make, warnText, refuelText, refuelsOf, plural, num, thousands, dateRu, short, pumpText, totalOf, nextText, odoText, paperWarnings, openConcerns, confirmed, odoKey, agoRu, hmm, WHEEL_RU, KIND_RU, CAR_WORD, HELP, NONE, NO_TYRES, NO_FUEL, GAP, COUNTING, MAX_CHARS };

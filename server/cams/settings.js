@@ -12,7 +12,9 @@
  *   in/settings.json { v, countries: { RS: { mode, mobile, fetch } }, sources: { osm: true }, accept: [{source, cc, held}],
  *                      refresh_n, at }                                                              (owner's overrides)
  *   in/manual.json   { v, items: [{ id, type, lat, lon, end_lat?, end_lon?, maxspeed, bearing, bidir, cc, unofficial, note, at }] }
- *   in/marks.json    { v, marks: [{ id, car, t, lat, lon, hdg, kmh, kind, k?, trip?, recv, state, decided?, rec?, hide? }] }
+ *   in/marks.json    { v, marks: [{ id, car, t, lat, lon, hdg, kmh, kind, k?, trip?, recv, state, decided?, rec?, hide?, hide_at? }] }
+ *                    (an id is unique for its car only: a mark is named by both, markKey; hide_at: the place, type and
+ *                    direction of the camera hidden, so that a feed that numbers its rows anew does not move the hide)
  */
 const COUNTRIES = require('./countries.json').countries;
 const SOURCES = require('./sources.json').sources;
@@ -32,6 +34,7 @@ const BALKANS = ['RS', 'HR', 'BA', 'ME', 'MK', 'AL', 'XK', 'SI', 'BG', 'RO', 'GR
  * role: merge.js gives it a group only where no other source has a camera near. */
 const ROLE_RANK = { own: 0, official: 1, curated: 2, osm: 3, paid: 3.5, other: 4 };
 const ADD_RANK = 5;
+const REFRESH_MAX = 1e9;
 /**
  * The caps (bytes) of the builder's files the receiver reads (data/cams/out): what the real files need with room to
  * spare, no more, because dense JSON swells about 22 times when parsed (review S-2 of 17.12.2026). The builder warns
@@ -71,7 +74,8 @@ function cleanSettings(raw) {
     (Array.isArray(o.accept) ? o.accept : []).slice(-50).forEach((a) => {
         if (a && SRC[a.source] && (CC_RE.test(a.cc) || a.cc === '*') && HELD_RE.test(String(a.held))) out.accept.push({ source: a.source, cc: a.cc, held: a.held });
     });
-    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0) out.refresh_n = o.refresh_n;
+    // (counted up by his own presses: one near the end of the numbers came from elsewhere, and no press would ever be more)
+    if (Number.isInteger(o.refresh_n) && o.refresh_n >= 0 && o.refresh_n <= REFRESH_MAX) out.refresh_n = o.refresh_n;
     return out;
 }
 
@@ -174,8 +178,19 @@ function cleanMark(x) {
         if (r) { delete r.id; m.rec = r; }
     }
     if (typeof x.hide === 'string' && x.hide.length <= 80 && /^[a-z_]{2,12}:[A-Za-z0-9:._-]{1,64}$/.test(x.hide)) m.hide = x.hide;
+    const p = m.hide ? cleanPlace(x.hide_at) : null;
+    if (p) m.hide_at = p;
     return m;
 }
+
+/** Where a hidden camera stands: { lat, lon, type, brg (0..359 or null) }, or null. */
+function cleanPlace(x) {
+    if (!x || typeof x !== 'object' || !okLat(x.lat) || !okLon(x.lon) || TYPES.indexOf(x.type) < 0) return null;
+    return { lat: r6(x.lat), lon: r6(x.lon), type: x.type, brg: Number.isInteger(x.brg) && x.brg >= 0 && x.brg <= 359 ? x.brg : null };
+}
+
+/** The name of a mark among those of all cars (out/marks_view.json): its id is the car's own word. */
+const markKey = (m) => m.car + ':' + m.id;
 
 function cleanMarks(raw) {
     const marks = raw && Array.isArray(raw.marks) ? raw.marks : [];
@@ -201,7 +216,7 @@ const isAddOnly = (source) => !!(SRC[source] && SRC[source].addOnly);
 const isDayList = (source) => !!(SRC[source] && SRC[source].lifetimeH);
 
 module.exports = {
-    OUT_MAX,
+    OUT_MAX, REFRESH_MAX,
     COUNTRIES, SOURCES, BY_CC, SRC, MODES, TYPES, KINDS, BALKANS, CC_RE, SRC_RE, HELD_RE, MAN_RE, MARK_RE, CAR_RE, TRIP_RE, SET_RE,
-    ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
+    ROLE_RANK, ADD_RANK, cleanSettings, effective, guessCountry, candidates, countryByGrid, parsePoint, cleanManual, cleanManualItem, cleanMarks, cleanMark, cleanPlace, markKey, rank, role, isFile, isPaid, isAddOnly, isDayList, r6
 };

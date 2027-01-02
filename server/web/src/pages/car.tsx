@@ -433,7 +433,7 @@ function Oil({ oil, car }: { oil: NonNullable<CarService['oil']>; car: string | 
 }
 
 /** The codes of a button (?m=) that went through: their message is good news, any other says why the button did not work. */
-const DONE = ['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'];
+const DONE = ['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_forget', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'];
 
 export default function CarPage() {
   const [sp, setSp] = useSearchParams();
@@ -520,6 +520,7 @@ export default function CarPage() {
         </Section>
       )}
       {data.bmw && !data.bmw.first && <BmwBlock b={data.bmw} busy={busy} act={act} />}
+      {data.older?.map((t) => <p key={t} className="text-faint mt-6 max-w-2xl text-xs">{t}</p>)}
     </div>
   );
 }

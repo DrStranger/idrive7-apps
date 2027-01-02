@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, ChevronDown, Download, ExternalLink } from 'lucide-react';
 import { useData } from '@/lib/api';
 import type { Trip, TripMore } from '@/lib/types';
 import { bar, bytes, dayTitle, dur, hm, isNum, num, plural, ranges } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
+import { Counting, Dur, Failed, Figure, Loading, Note, Section } from '@/components/common';
+import { EraseButton } from '@/components/erase';
 import { RunList, TyreTable } from '@/components/runs';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -18,11 +19,25 @@ import { TrackMap } from '@/components/track-map';
 function Report({ d }: { d: Trip }) {
   const r = d.report;
   const [all, setAll] = useState(false);
+  if (d.copy) {
+    return (
+      <Section title="Отчёт">
+        <Note title="Копия">
+          Эту дорогу записали два приложения. В суммах и рекордах считается{' '}
+          <Link to={'/t/' + d.car + '/' + d.copy} className="text-white underline underline-offset-4">
+            запись подлиннее
+          </Link>
+          , поэтому отчёта здесь нет. Сама запись цела.
+        </Note>
+      </Section>
+    );
+  }
   if (!r) return null;
   if (r.state !== 'ok') {
     return (
       <Section title="Отчёт">
-        <Note>{r.state === 'computing' ? 'Отчёт считается: он появится здесь через минуту.' : 'Отчёт появится, когда придёт последний сегмент (или через ' + r.waitH + ' ч).'}</Note>
+        <Note>{r.state === 'computing' ? ((r.counting ?? 0) > 1 ? 'Отчёт ещё не посчитан: он появится, когда до этой поездки дойдёт очередь.' : 'Отчёт считается: он появится здесь через минуту.') : 'Отчёт появится, когда придёт конец записи (или через ' + r.waitH + ' ч).'}</Note>
+        {r.state === 'computing' && (r.counting ?? 0) > 1 && <Counting n={r.counting} className="mt-2.5" />}
       </Section>
     );
   }
@@ -31,9 +46,9 @@ function Report({ d }: { d: Trip }) {
   return (
     <Section title="Отчёт" sub={r.tg}>
       <div className="mb-8 space-y-2.5 empty:hidden">
-        {r.stale === 'segs' && <Note>Пришли ещё сегменты: отчёт скоро пересчитается.</Note>}
-        {r.stale === 'rules' && <Note>Отчёт скоро пересчитается по новым правилам.</Note>}
-        {r.partial && <Note>Часть сегментов не дошла: отчёт по тому, что есть.</Note>}
+        {r.stale === 'segs' && <Note>Пришла ещё часть записи: отчёт скоро пересчитается.</Note>}
+        {(r.counting ?? 0) > 0 ? <Counting n={r.counting!} /> : r.stale === 'rules' && <Note>Отчёт скоро пересчитается.</Note>}
+        {r.partial && <Note>Часть записи не дошла: отчёт по тому, что есть.</Note>}
         {r.warnings.map((w, i) => (
           <Note key={i} tone="warn">
             {w}
@@ -139,6 +154,7 @@ function Others({ d, ax }: { d: Trip; ax: Axis }) {
 
 export default function TripPage() {
   const { car = '', trip = '' } = useParams();
+  const go = useNavigate();
   const { data, error, loading, reload } = useData<Trip>('/ui/api/trip?car=' + encodeURIComponent(car) + '&trip=' + encodeURIComponent(trip));
   const back = (
     <Link to="/" className="text-faint hover:text-foreground mb-3 -ml-1 inline-flex min-h-11 items-center gap-1.5 px-1 text-sm">
@@ -203,10 +219,10 @@ export default function TripPage() {
 
       <div className="mt-6 space-y-2.5 empty:hidden">
         {!v.timeKnown && <Note tone="warn">Часы машины не были выставлены: время записи неизвестно, на графиках — минуты от начала.</Note>}
-        {v.timeKnown && v.clock === 'partial' && <Note>Часть сегментов записана до того, как машина выставила часы; их время досчитано по соседним.</Note>}
-        {v.missing.length > 0 && <Note tone="warn">Пропущены сегменты {ranges(v.missing)}.</Note>}
-        {v.lost > 0 && <Note tone="warn">Машина потеряла {v.lost} {plural(v.lost, 'сегмент', 'сегмента', 'сегментов')} этой поездки: на флеше кончилось место.</Note>}
-        {v.warn > 0 && <Note>В {v.warn} {plural(v.warn, 'сегменте', 'сегментах', 'сегментах')} были испорченные ячейки — они оставлены пустыми.</Note>}
+        {v.timeKnown && v.clock === 'partial' && <Note>Часть записи сделана до того, как машина выставила часы; их время досчитано по соседним.</Note>}
+        {v.missing.length > 0 && <Note tone="warn">Не хватает минут записи: {ranges(v.missing)}.</Note>}
+        {v.lost > 0 && <Note tone="warn">Машина потеряла {v.lost} {plural(v.lost, 'минуту', 'минуты', 'минут')} этой поездки: на флеше кончилось место.</Note>}
+        {v.warn > 0 && <Note>В {v.warn} {plural(v.warn, 'минуте', 'минутах', 'минутах')} записи были испорченные ячейки — они оставлены пустыми.</Note>}
       </div>
 
       {/* the readout: the trip's main figures, then the rest smaller */}
@@ -315,11 +331,32 @@ export default function TripPage() {
       <Others d={d} ax={ax} />
 
       <p className="text-faint mt-12 font-mono text-[11px]">
-        {d.trip} · {v.segs} {plural(v.segs, 'сегмент', 'сегмента', 'сегментов')}
+        {d.trip} · {v.segs} {plural(v.segs, 'минута', 'минуты', 'минут')}
         {v.variants ? ' · другие версии: ' + v.variants : ''} · {num(v.rows)} {plural(v.rows, 'строка', 'строки', 'строк')} · {bytes(v.bytes)}
-        {v.app ? ' · Cat Clusters ' + v.app : ''}
+        {v.app ? ' · ' + v.by + ' ' + v.app : ''}
         {isNum(v.lost) && v.lost ? ' · потеряно ' + v.lost : ''}
       </p>
+      <div className="mt-4 -ml-3">
+        <EraseButton
+          target={{ what: 'trip', car: d.car, trip: d.trip }}
+          label="Удалить поездку"
+          title="Удалить эту поездку?"
+          gone="запись поездки, её отчёт, место в рекордах и отметки камер из неё, которые вы не приняли."
+          stays={
+            <>
+              принятые отметки камер, документы, файлы RaceBox и остальные поездки. Если какой-то список на сервере портился, останется и его отложенная копия, в ней эта поездка может быть названа: копию можно удалить на странице «Данные».
+              {(d.copy || d.copies.length > 0) && (
+                <span className="mt-3 block text-white">
+                  Эту дорогу записали два приложения. Вторая запись{' '}
+                  <Link to={'/t/' + d.car + '/' + (d.copy || d.copies[0])} className="underline underline-offset-4">останется</Link>
+                  {d.copy ? ' и считается, как и сейчас' : ' и будет считаться вместо этой: в суммах, рекордах и отчётах'}. Чтобы удалить дорогу совсем, удалите обе записи.
+                </span>
+              )}
+            </>
+          }
+          onDone={(left) => void go(left.length ? '/data' : '/')}
+        />
+      </div>
     </>
   );
 }

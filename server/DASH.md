@@ -150,14 +150,14 @@ are several. While no car is paired the drafts are in the folder `_`; the first 
 away keeps its dashboards, they only cannot be sent.
 
 The version of the car's Cat Clusters (`app`) is read off the `User-Agent` of any of its requests (`cat-clusters/0.40.0 node/v8.16.2`), so it is known before the car ever
-asked for a dashboard. Sending to an app that is too old is allowed: the card says what to update, and the car takes the file after that.
+asked for a dashboard. A car with Cat Link has a second key: its requests count by the Cat Clusters they name (`cat-link/0.1.0 (cat-clusters/0.46.0)`), never by Cat Link's own number (0.49.0). Sending to an app that is too old is allowed: the card says what to update, and the car takes the file after that.
 
 ## The files
 
 ```
 RECV_DATA/dash/<car>/<id>.json             the draft: { v: 1, n, at, doc }
 RECV_DATA/dash/<car>/<id>.sent.json        what was sent: the very bytes the car gets
-RECV_DATA/dash/<car>/old/<id>.<rev>.json   what was sent before, the newest 20
+RECV_DATA/dash/<car>/old/<id>.<rev>.json   what was sent before, all of it (a dashboard has at most 999 revs)
 RECV_DATA/dash/<car>/index.json            { v: 1, asked, h, gone, sent }: what the car said last (of a refused file also why), the ids deleted, and of each sent file its rev, sum, name and time
 RECV_DATA/dash/_/                          drafts of a time when no car was paired
 ```
@@ -169,7 +169,7 @@ cut leaves, by the order of the writes:
 - «Удалить»: the sent file first, then the draft, then the older ones, then the record. Cut in between, it is gone for the car and either still a draft here or gone altogether. Nothing is
   written before the files are away, so a full disk can be emptied from the page.
 - A sent file that is damaged: the car's list still names it as it was, so the car keeps its copy; the file itself is a 404 until «Отправить» is pressed again, and the page says so.
-- A draft that is damaged: what was sent becomes the draft again. A damaged file is set aside as `<name>.broken`.
+- A draft that is damaged: what was sent becomes the draft again; when that is damaged too, the newest good one of `old/`. A damaged file is set aside as `<name>.broken`.
 
 A backup is a copy of the folder, made at any time. One dashboard comes back by itself when its files are put into the folder and the receiver is restarted, also a deleted one. A server restored from an older one never repeats a `rev`: it goes on above the one the car reports.
 

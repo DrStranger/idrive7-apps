@@ -23,6 +23,8 @@
  *   5. Memory: a 3 h session at 25 Hz and a 3 h trip: upload, match, the merged CSV and VBO by a receiver of its own
  *      (node server/receiver.js) under a 96 MB heap; a 3 h session with no trip; the process under 230 MB (its
  *      container has 256 MB).
+ *   6. A made-up trip with more than four million rows of speed (36 000 a minute, the most the format lets in): the same, under the heap that the image
+ *      gives; no more than SPEEDS_MAX of them are compared, and the page says so. A file and a trip of three months, all pauses: a day of them is compared.
  * Node 20 or later. Data in temporary folders, removed at the end.
  */
 const fs = require('fs');
@@ -38,6 +40,7 @@ const ROOT = path.join(__dirname, '..');
 const F = require(path.join(ROOT, 'shared', 'rec_format.js'));
 const R = require(path.join(ROOT, 'server', 'lib', 'racebox.js'));
 const Y = require(path.join(ROOT, 'server', 'lib', 'racebox_sync.js'));
+const M = require(path.join(ROOT, 'server', 'lib', 'racebox_merge.js'));
 const U = require(path.join(ROOT, 'server', 'lib', 'racebox_upload.js'));
 const Recv = require(path.join(ROOT, 'server', 'receiver.js'));
 
@@ -747,6 +750,54 @@ async function checkMemory() {
     }
 }
 
+/* ======================= 6. a trip with very many speeds ======================= */
+
+async function checkManySpeeds() {
+    const heap = (/"--max-old-space-size=\d+", "--max-semi-space-size=\d+"/.exec(fs.readFileSync(path.join(ROOT, 'server', 'Dockerfile'), 'utf8')) || [''])[0].split(/[", ]+/).filter(Boolean);
+    const env = Object.assign({}, process.env, { RECV_DATA: tmpDir(), RECV_UI_PASS: PASS, PORT: '0', RECV_HOST: '127.0.0.1', RECV_TOKENS: CAR + ':' + TOK });
+    const p = child.spawn(process.execPath, heap.concat(path.join(ROOT, 'server', 'receiver.js')), { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const srv = { port: 0 }, gone = new Promise((resolve) => p.on('exit', resolve));
+    p.stderr.on('data', (d) => { out += d; });
+    await Promise.race([gone, new Promise((resolve) => p.stdout.on('data', (d) => { out += d; const m = /"ev":"start"[^\n]*"port":(\d+)/.exec(out); if (m) { srv.port = Number(m[1]); resolve(); } }))]);
+    try {
+        // a car that stands, a row a millisecond: 120 segments of 36 s, 72 minutes in all
+        const T0 = Date.UTC(2026, 11, 14, 10, 0, 0), N = 36000, SEGS = 120, mono0 = 4e6, segs = [];
+        for (let q = 0; q < SEGS; q++) {
+            const m0 = mono0 + q * N, last = q === SEGS - 1, lines = [];
+            for (let i = 0; i < N; i++) lines.push(',' + (m0 + i) + ',1,0.0');
+            const meta = { v: 1, car: CAR, trip: '20261214-1000aa-c0ffee0a', seq: q, n: q + 1, final: last, why: last ? 'end' : 'time', app: '0.34.0', node: 'v8.16.2', boot: '3f1c2b9a-0000-4000-8000-0000000000ab',
+                clock: 'ok', off_ms: T0 - mono0, tz_min: 60, mono0: m0, mono1: m0 + N - 1, rows: N, cols: 4, upd: { speed_kmh: N }, lost: 0, runs: [] };
+            const gz = zlib.gzipSync(Buffer.from(F.metaLine(meta) + '\n' + F.segmentBody(['speed_kmh'], lines)));
+            segs.push({ gz, sha: crypto.createHash('sha256').update(gz).digest('hex'), meta });
+        }
+        const all = await M.speedOf({ segs: segs.map((g, seq) => ({ seq, boot: g.meta.boot, off: g.meta.off_ms, clock: 'ok', mono0: g.meta.mono0, mono1: g.meta.mono1 })) }, (seq) => segs[seq].gz, 16 * 1024 * 1024);
+        const one = all[segs[0].meta.boot] || {};
+        ok(one.n >= 1000000 && one.n <= M.SPEEDS_MAX + N && one.cut === true, '6 of a trip\'s 4.3 million speeds a million is taken into the memory', [one.n, one.cut]);
+        await putTrip(srv, TOK, segs);
+        // ten minutes at its beginning, and ten where its speeds are not compared any more
+        const still = () => 0, got = [];
+        for (const min of [5, 50]) {
+            const sx = session(still, T0 + min * 60000, T0, 600), up = await sendFile(srv, { name: 'stand.csv', data: rbCsv(sx) }, { car: CAR }).catch((e) => ({ status: 0, headers: {}, text: String(e) }));
+            const loc = String(up.headers && up.headers.location || '').replace(/\?.*$/, '');
+            const page = loc ? await get(srv, loc + '?old=1').catch(() => ({ text: '' })) : { text: '' }, csv = loc ? await get(srv, loc + '.csv').catch(() => ({ status: 0, text: '' })) : { status: 0, text: '' };
+            const t = readCsv(csv.text), col = t.head.indexOf('car speed (km/h)'), car = col < 0 ? 0 : t.rows.filter((x) => x[col] === '0.0').length;
+            got.push([up.status, csv.status, t.rows.length, car > 14000, /сверено только её начало/.test(page.text), /по часам машины/.test(page.text), /не совпало/.test(page.text)]);
+        }
+        // a file and a trip that are almost all pauses, three months long
+        const DAYS = 90, n = Math.floor(DAYS * 86400 / 1740), m = DAYS * 1440, t0 = Date.now();
+        const far = Y.syncBoot({ n, utc: Float64Array.from({ length: n }, (_, i) => T0 + i * 1740000), kmh: new Float32Array(n) }, { n: m, mono: Float64Array.from({ length: m }, (_, i) => mono0 + i * 60000), kmh: new Float32Array(m), off: T0 - mono0 });
+        const took = Date.now() - t0;
+        ok(far.q === 'bad' && took < 4000, '6 a file and a trip of three months that are almost all pauses: a day of them is compared (' + took + ' ms)', [far.q, took]);
+        ok(p.exitCode === null && p.signalCode === null, '6 a trip of 4.3 million speeds beside two sessions (' + heap.join(' ') + '): the receiver lives', { code: p.exitCode, signal: p.signalCode, tail: out.slice(-300) });
+        ok(JSON.stringify(got[0]) === JSON.stringify([303, 200, 15000, true, true, true, false]), '6 ... the session at its beginning is lined up and has the car\'s numbers, and the page says that only the beginning was compared', got[0]);
+        ok(JSON.stringify(got[1]) === JSON.stringify([303, 200, 15000, false, true, false, true]), '6 ... the session far behind it is taken too, without the car\'s numbers, and the page says why', got[1]);
+    } finally {
+        p.kill('SIGTERM');
+        await gone;
+    }
+}
+
 /* ---------------- main ---------------- */
 
 (async () => {
@@ -756,6 +807,7 @@ async function checkMemory() {
         await checkReceiver();
         checkPrivacy();
         await checkMemory();
+        await checkManySpeeds();
     } finally {
         DIRS.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
     }

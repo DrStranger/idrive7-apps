@@ -29,10 +29,13 @@ export type TripRow = {
   missing: [number, number][];
   final: boolean;
   bytes: number;
+  /** the trip counted instead: another app of the car recorded the same drive longer */
+  copy?: string;
 };
 
 export type Trips = {
-  disk: { used: number; max: number; free: number | null; pct: number | null };
+  /** over: the cars that are refused for having used up their part of the space */
+  disk: { used: number; max: number; free: number | null; pct: number | null; over?: string[] };
   pending: number;
   total: number;
   month: { trips: number; km: number | null; moving_ms: number };
@@ -67,9 +70,11 @@ export type Run = {
 export type Wheels = { fl: number | null; fr: number | null; rl: number | null; rr: number | null };
 
 export type Report =
-  | { state: 'wait' | 'computing'; waitH: number }
+  | { state: 'wait' | 'computing'; waitH: number; counting?: number }
   | {
       state: 'ok';
+      /** how many trips of the car the server still counts */
+      counting?: number;
       stale: 'segs' | 'rules' | null;
       partial: boolean;
       warnings: string[];
@@ -109,6 +114,8 @@ export type TripView = {
   rows: number;
   bytes: number;
   app: string | null;
+  /** the app that recorded it: Cat Clusters, Cat Link */
+  by: string;
   lost: number;
   warn: number;
 };
@@ -137,6 +144,10 @@ export type Trip = {
   gg: { n: number; range: number; cells: Record<string, number> } | null;
   track: Track | null;
   report: Report | null;
+  /** the trip counted instead of this one, or null */
+  copy: string | null;
+  /** the same drive by the other app, not counted because this one is */
+  copies: string[];
   racebox: RbHit[];
   files: { csv: string; excel: string; gpx: string | null };
 };
@@ -145,15 +156,21 @@ export type TripMore = { t0: number; t1: number; cols: number; others: Chart[]; 
 
 export type Cars = {
   message: string | null;
+  /** ... which says that something went wrong */
+  warn: boolean;
   pair: 'on' | 'off';
   left: number;
-  pending: { id: string; code: string; car: string; app: string | null; ip: string | null; at: number }[];
+  pending: { id: string; code: string; car: string; app: string | null; name: string; ip: string | null; at: number }[];
   cars: {
     car: string;
-    keys: { fp: string; static: boolean; added: number | null; used: number | null; app: string | null }[];
+    keys: { fp: string; static: boolean; added: number | null; used: number | null; app: string | null; name: string; cc: string | null }[];
+    /** «моя машина»: the cameras of the bought bases go to it */
+    mine: boolean;
     logs: { name: string; bytes: number; href: string }[];
     logsMore: number;
   }[];
+  /** cars without a key and a trip, of which something else lies here */
+  rest: string[];
 };
 
 /** The phone app's phones and the code that waits for one (server/lib/app_web.js); left: ms. */
@@ -166,9 +183,13 @@ export type Phones = {
   phones: { id: string; name: string; app: string | null; added: number; used: number | null }[];
 };
 
+/** Who is logged in on the site (server/lib/logins.js); me: this browser. */
+export type Logins = { message: string | null; logins: { ua: string; created: number; seen: number; me: boolean }[] };
+
 export type Mark = { v: number | null; trip: string | null; tripThere: boolean; at: number | null } | null;
 
 export type Records = {
+  counting?: number;
   cars: {
     car: string;
     top: { '0-100': Run[]; '80-120': Run[] };
@@ -223,6 +244,8 @@ export type CarHealth = {
   car: string | null;
   /** older trips the server still counts after an update; above 0 the rest is of a part of the history only */
   counting: number;
+  /** what of the lists here lies in the files of their years */
+  older?: string[];
   tyres: {
     wheels: Record<Wheel, WheelHealth>;
     /** the trips with enough minutes at speed, oldest first; tripThere: false when the trip was deleted from the server */
@@ -339,6 +362,7 @@ export type CarCard = {
   rev: number;
 };
 export type CarTable = {
+  counting?: number;
   cars: string[];
   car: string | null;
   rev: number;
@@ -463,7 +487,7 @@ export type Bmw = {
 };
 
 /** Reading the papers: why, in words, when it is off (on: false) or waits (on: true); month: «1,24 $ из 10 $»; seen: the bridge has told its state. */
-export type PapersState = { on: boolean; why: string | null; month: string | null; seen: boolean };
+export type PapersState = { on: boolean; why: string | null; month: string | null; seen: boolean; /** a group is bound: photos are taken from the app only */ group?: boolean };
 
 /** A receipt, a work order or another paper as Claude read it from a photo (server/PAPERS.md); the sums are ready texts. */
 export type Paper = {
@@ -504,6 +528,8 @@ export type Papers = {
   totals: { year: number; rows: { kind: string; label: string; sums: string[]; n: number }[] }[];
   /** newest first */
   papers: Paper[];
+  /** photos and words that came to nothing; absent: none */
+  unread?: { id: string; sentText: string; why: string; note: string | null; pages: { href: string; pdf: boolean }[]; /** words, no photo */ said?: boolean }[];
 };
 
 export type Tg = {
@@ -519,6 +545,9 @@ export type Tg = {
   code?: { code: string; left_min: number; link: string | null } | null;
   burned?: boolean;
   blocked?: boolean;
+  /** what to say when another program reads the bot's messages, and when a group is bound (receiver 0.50.0); absent: neither */
+  conflict?: string;
+  group?: string;
   sent?: { at: number | null; kind: 'test' | 'trip' | 'fuel' | 'price' | 'sum' | 'health' | 'paper' | 'login' | 'storm' | 'lock' | 'open' | 'bmw'; ok: boolean; why: string | null }[];
   /** the state of /ui/api/papers (receiver 0.38.0) */
   papers?: PapersState | null;
@@ -552,6 +581,7 @@ export type Cams = {
   sources: { id: string; ru: string; lic: string; link: string; file: boolean; last: string; count: number; merged: number; added: number; on: boolean }[];
   marks: {
     id: string;
+    car: string;
     when: string;
     kind: string;
     kindRu: string;
@@ -561,10 +591,14 @@ export type Cams = {
     near: string;
     accept: null | { hide: true } | { kinds: { k: string; ru: string }[]; t: string; p: string; v: string; d: string; c: string };
   }[];
-  marksTotal: number;
+  /** null: they cannot be read now, which is not the same as none */
+  marksTotal: number | null;
+  marksCars: { car: string; n: number }[];
+  accepted: { id: string; car: string; typeRu: string; maxspeed: number; dir: string; ccRu: string; lat: number; lon: number }[];
+  acceptedTotal: number;
   manual: { id: string; type: string; typeRu: string; unofficial: boolean; maxspeed: number; dir: string; cc: string; ccRu: string; note: string; lat: number; lon: number }[];
-  manualTotal: number;
-  hidden: { mark: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
+  manualTotal: number | null;
+  hidden: { mark: string; car: string; typeRu: string; maxspeed: number; ccRu: string; lat: number; lon: number }[];
   packs: { set: string; serial: number | null; count: number | null; size: string; built: string }[];
   choices: { types: { k: string; ru: string }[]; modes: { mo: string; ru: string }[]; countries: { cc: string; ru: string }[] };
 };
@@ -609,4 +643,36 @@ export type RbFile = {
   charts: Chart[];
   data: Record<string, Column>;
   track: Track | null;
+};
+
+/** /ui/api/keep: what there is to take along, bring in or delete (server/lib/keep_web.js). */
+export type Unread = { n: number; list: { path: string; name: string; text: string }[]; cut: { n: number; names: string[] } };
+export type Keep = {
+  n: { trips: number; segs: number; logs: number; papers: number; pages: number; faults: number; racebox: number; dash: number; files: number; bytes: number };
+  bytes: number;
+  cars: { car: string; trips: number; keys: number }[];
+  phones: number;
+  empty: boolean;
+  why: string[];
+  unknown: string[];
+  aside: string[];
+  /** what the server put aside of a broken file, each since when; out: it is in no archive */
+  copies: { path: string; name: string; day: string; out: boolean }[];
+  /** the years of his lists that no page counts with any more */
+  older: string[];
+  /** the room for a car's logs */
+  logs: { mb: number; n: number };
+  /** files that would go into the archive's folder unread/; checking: not all is looked at yet; text: why there would be no archive at all */
+  unread: Unread & { checking: boolean; text: string | null };
+  /** what lies in unread/ here: came with an archive */
+  kept: string[];
+  /** the lists as he reads them */
+  names: { unknown: string[]; aside: string[]; kept: string[]; left: string[] };
+  counting: number;
+  waiting: number;
+  last: { at: number; kind: 'wipe' | 'import'; what: 'all' | 'car' | 'trip' | null; left: string[]; n: number; undone?: boolean } | null;
+  connected: { telegram: boolean; bmw: boolean };
+  room: number;
+  busy: 'out' | 'in' | 'wipe' | null;
+  broke: { at: number; text: string } | null;
 };

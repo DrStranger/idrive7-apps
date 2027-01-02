@@ -4,8 +4,9 @@
  * GET /api/v1/ping, GET /healthz.
  *
  * A segment, in order: the key (Bearer), the headers, the car's limits, the disk, then the body read with its cap and
- * hashed on the way, the sha checked, gunzip (16 MiB cap), rec_format.parseSegment, the meta's car / trip / seq
- * against the headers, stored (store.js: data, summary, trip.json), answered. Every error is JSON with the car's retry
+ * hashed on the way, the sha checked, then in its turn (turn.js: one at a time, 503 busy when too many wait) gunzip
+ * (16 MiB cap), rec_format.parseSegment (trips.js parseWhole: a million cells at the most), the meta's car / trip / seq against the headers, stored (store.js: data,
+ * summary, trip.json), answered. Every error is JSON with the car's retry
  * hint; an error found before the body is read still reads (and drops) a body within the cap first, so the car sees
  * the status instead of a reset connection.
  */
@@ -13,9 +14,11 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const util = require('util');
 const F = require('./format');
+const T = require('./trips');
 const H = require('./http');
 const A = require('./auth');
-const { Keys } = require('./keys');
+const { unpacking, big, honest } = require('./turn');
+const { Keys, appOf } = require('./keys');
 
 const gunzip = util.promisify(zlib.gunzip);
 const SEQ_RE = /^(0|[1-9]\d{0,5})$/;
@@ -56,14 +59,14 @@ function make(ctx) {
         H.apiError(res, 413, 'too_large', 'never', 0, { maxBody: cfg.maxBody }, H.closeAfter(req, res));
     }
 
-    /** The car's key: -> { car, fp } or null (answered: 401, 403 pending, 429 while blocked). */
+    /** The car's key: -> { car, fp, name (of the app, keys.js) } or null (answered: 401, 403 pending, 429 while blocked). */
     async function authCar(req, res, ip) {
-        const blocked = limiter.blocked('bearer', ip);
+        // a key that is known (one that waits for his yes too) is never held up by the wrong keys of others behind its address
+        const key = A.bearer(req), r = key ? keys.lookup(key, appOf(req.headers['user-agent'])) : { state: 'unknown' };
+        const blocked = r.state === 'unknown' ? limiter.blocked('bearer', ip) : 0;
         if (blocked) { await early(req, res, 429, 'too_many_failures', 'backoff', blocked); return null; }
-        const key = A.bearer(req);
         if (key === null) { await early(req, res, 401, 'no_token', 'later', 1800); return null; }
-        const ua = /^cat-clusters\/([0-9.]{1,16})(?: |$)/.exec(String(req.headers['user-agent'] || ''));
-        const r = keys.lookup(key, ua ? ua[1] : null);
+        if (r.state === 'unread') { await early(req, res, 503, 'keys_unread', 'backoff', 300); return null; }
         if (r.state === 'unknown') {
             if (limiter.fail('bearer', ip, key || String(req.headers.authorization))) log.warn('blocked', { ip, kind: 'bearer' });
             log.warn('auth_failed', { ip, kind: 'bearer' });
@@ -84,14 +87,10 @@ function make(ctx) {
         if (car !== a.car) { await early(req, res, 403, 'wrong_car', 'later', 1800); return null; }
         const lim = limits.take(car);
         if (!lim.ok) { await early(req, res, 429, 'rate_limited', 'backoff', lim.wait); return null; }
-        // from here the slot is ours until done(): a throw (prune's rm refused: EACCES, EPERM, EIO; a statfs that
+        // from here the slot is ours until done(): a throw (a statfs that
         // fails) gives it back before the route answers 500, else 4 such uploads would leave the car 429 until a restart
         try {
-            let full = await store.full();
-            if (full.full && cfg.onFull === 'prune') {
-                await store.prune(car + '/' + String(req.headers['x-trip-id'] || ''));
-                full = await store.full(true);
-            }
+            const full = await store.full(false, car, keys.senders());
             if (full.full) {
                 lim.done();
                 log.warn('storage_full', { car, reason: full.why });
@@ -114,6 +113,21 @@ function make(ctx) {
         return { buf: b.buf, sha: hash.digest('hex') };
     }
 
+    /** fn() in its turn, or 503 busy: the car keeps the file and comes again (its backoff). */
+    async function inTurn(res, car, gz, fn) {
+        const p = unpacking.upload(car, { perCar: cfg.unpackPerCar, most: cfg.unpackMost }, fn, big(gz));
+        if (p) return p;
+        log.warn('busy', { car, kind: 'upload' });
+        H.apiError(res, 503, 'busy', 'backoff', 5);
+    }
+
+    /** Asked once more when the body is in: «Отключить» may have been pressed while it came. True: go on; else it is answered as a key that is not known. */
+    function stays(res, a) {
+        if (keys.still(a)) return true;
+        H.apiError(res, 401, 'bad_token', 'later', 1800);
+        return false;
+    }
+
     async function segments(req, res, ip) {
         const t0 = Date.now();
         const a = await authCar(req, res, ip);
@@ -124,20 +138,30 @@ function make(ctx) {
         if (fmt !== String(F.VERSION)) return early(req, res, 422, 'format_unsupported', 'later', 86400);
         const car = h['x-car-id'], trip = h['x-trip-id'], seqS = h['x-seq'], sha = h['x-sha256'];
         if (typeof car !== 'string' || !F.CAR_RE.test(car)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-car-id' });
-        if (typeof trip !== 'string' || !F.TRIP_RE.test(trip)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-trip-id' });
+        // (a name of one of the car's own files is refused as any id that is none: the car puts that one segment aside and goes on with the next;
+        // a «later» would hold up every trip behind it)
+        if (!F.isTrip(trip)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-trip-id' });
         if (typeof seqS !== 'string' || !SEQ_RE.test(seqS)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-seq' });
         if (typeof sha !== 'string' || !SHA_RE.test(sha)) return early(req, res, 400, 'bad_header', 'never', 0, { detail: 'x-sha256' });
         const seq = Number(seqS);
+        const refuse = (status, code, retry, ra, extra) => {
+            log.warn('segment', { car, trip, seq, status, code, detail: extra && extra.detail });
+            H.apiError(res, status, code, retry, ra, extra);
+        };
         const lim = await uploadChecks(req, res, a, car, GZIP_TYPES);
         if (!lim) return;
         try {
             const b = await body(req, res);
             if (!b) { log.info('segment', { car, trip, seq, result: 'aborted' }); return; }
-            const refuse = (status, code, retry, ra, extra) => {
-                log.warn('segment', { car, trip, seq, status, code, detail: extra && extra.detail });
-                H.apiError(res, status, code, retry, ra, extra);
-            };
             if (b.sha !== sha.toLowerCase()) return refuse(422, 'bad_checksum', 'never', 0);
+            await inTurn(res, car, b.buf, () => take(b));
+        } finally {
+            lim.done();
+        }
+
+        /** Unpacked, checked, stored, answered. */
+        async function take(b) {
+            if (!stays(res, a)) return undefined;
             let text;
             try {
                 text = await gunzip(b.buf, { maxOutputLength: cfg.unzipMax });
@@ -145,7 +169,8 @@ function make(ctx) {
                 if (e && e.code === 'ERR_BUFFER_TOO_LARGE') return refuse(422, 'bad_csv', 'never', 0, { detail: 'too_big' });
                 return refuse(422, 'not_gzip', 'never', 0);
             }
-            const p = F.parseSegment(text, { maxBytes: cfg.unzipMax });
+            if (!honest(b.buf, text)) return refuse(422, 'not_gzip', 'never', 0);
+            let p = T.parseWhole(text, { maxBytes: cfg.unzipMax });
             text = null;
             if (!p.ok) {
                 if (p.error === 'format_unsupported') return refuse(422, 'format_unsupported', 'later', 86400);
@@ -156,13 +181,13 @@ function make(ctx) {
                 return refuse(422, 'bad_csv', 'never', 0, extra);
             }
             if (p.meta.car !== car || p.meta.trip !== trip || p.meta.seq !== seq) return refuse(422, 'bad_csv', 'never', 0, { detail: 'meta_mismatch' });
-            const r = await store.putSegment({ car, trip, seq, sha: b.sha, buf: b.buf, parsed: p });
+            const rows = p.rows.length, one = { car, trip, seq, sha: b.sha, buf: b.buf, parsed: p, by: a.name };
+            p = null;                                // (the store lets the rows go once it has their summary: they are most of the memory)
+            const r = await store.putSegment(one);
             if (r.stored === 'too_many_variants') return refuse(409, 'too_many_variants', 'never', 0);
-            log.info('segment', { car, trip, seq, bytes: b.buf.length, rows: p.rows.length, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
+            log.info('segment', { car, trip, seq, bytes: b.buf.length, rows, result: r.stored, ms: Date.now() - t0, warnings: (r.warnings || []).length });
             if (r.stored === 'duplicate') return H.sendJson(res, 200, { ok: true, stored: 'duplicate' });
             return H.sendJson(res, 201, { ok: true, stored: r.stored, rows: r.rows, warnings: r.warnings || [] });
-        } finally {
-            lim.done();
         }
     }
 
@@ -180,10 +205,13 @@ function make(ctx) {
             const b = await body(req, res);
             if (!b) return;
             if (b.sha !== sha.toLowerCase()) return H.apiError(res, 422, 'bad_checksum', 'never', 0);
-            try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
-            const stored = await store.putLog(car, name, b.buf);
-            log.info('app_log', { car, bytes: b.buf.length, name: stored });
-            return H.sendJson(res, 201, { ok: true, stored });
+            await inTurn(res, car, b.buf, async () => {
+                if (!stays(res, a)) return undefined;
+                try { await gunzip(b.buf, { maxOutputLength: cfg.unzipMax }); } catch (e) { return H.apiError(res, 422, 'not_gzip', 'never', 0); }
+                const stored = await store.putLog(car, name, b.buf);
+                log.info('app_log', { car, bytes: b.buf.length, name: stored });
+                return H.sendJson(res, 201, { ok: true, stored });
+            });
         } finally {
             lim.done();
         }
@@ -207,7 +235,7 @@ function make(ctx) {
             keys.pairTooOften(ip);              // junk counts against the address
             return H.apiError(res, 400, 'bad_pair', 'never', 0);
         }
-        const r = await keys.pair(clean, ip);
+        const r = await keys.pair(clean, ip, appOf(req.headers['user-agent']));
         const hdrs = {};
         if (r.retryAfter && r.body.retry !== 'never') hdrs['retry-after'] = String(r.retryAfter);
         return H.sendJson(res, r.status, r.body, hdrs);
@@ -218,7 +246,7 @@ function make(ctx) {
         if (!a) return;
         const d = await H.drain(req, cfg.maxBody);
         if (d === 'aborted') return;
-        H.sendJson(res, 200, { ok: true, time: cfg.now(), car: a.car, format: F.VERSION, maxBody: cfg.maxBody });
+        H.sendJson(res, 200, { ok: true, time: cfg.now(), car: a.car, format: F.VERSION, maxBody: cfg.maxBody, features: ctx.features ? ctx.features() : [] });
     }
 
     async function healthz(req, res) {
@@ -228,7 +256,7 @@ function make(ctx) {
         H.sendJson(res, h.ok ? 200 : 503, { ok: h.ok });
     }
 
-    return { segments, logs, pair, ping, healthz, early, authCar };
+    return { segments, logs, pair, ping, healthz, early, authCar, stays };
 }
 
 module.exports = { make, contentLength, mediaType };

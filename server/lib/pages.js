@@ -19,6 +19,8 @@ const F = require('./format');
 const H = require('./http');
 const T = require('./trips');
 const S = require('./svg');
+const { nameOf } = require('./keys');
+const { HELP } = require('./help');
 
 const esc = S.esc;
 // a recording keeps boost and the air pressure in kPa; every page says bar, as the cluster does (toBar)
@@ -92,8 +94,15 @@ const MSG = {
     approved: 'Машина подключена. Сопряжение закрыто.',
     rejected: 'Запрос отклонён.',
     revoked: 'Ключ отключён: машина с ним больше ничего не отправит.',
-    gone: 'Этого запроса уже нет: код истёк или уже принят.'
+    mine: 'Отмечено: это ваша машина. Камеры из купленных баз она получит при следующей проверке.',
+    notmine: 'Отметка «моя машина» снята: камеры из купленных баз этой машине больше не отдаются.',
+    failed: 'Не получилось записать на диск. Попробуйте ещё раз.',
+    gone: 'Этого запроса уже нет: код истёк или уже принят.',
+    unread: 'Сервер не может прочитать список ключей. Он не удалён. Новые поездки пока лежат в машинах, места в них только на несколько часов езды, потом самые старые пропадут. Новую машину сейчас не подключить. ' + HELP.rights
 };
+
+/** Where the address is typed: the names of the menus of both apps (Cat Clusters, Cat Link). */
+const HOW = 'В Cat Clusters это «Ещё › Самописец › Сервер», в Cat Link строка «Сервер».';
 
 function make(ctx) {
     const { cfg, store, keys } = ctx;
@@ -136,18 +145,20 @@ function make(ctx) {
         const pct = store.used / cfg.maxBytes * 100;
         b += '<p>Диск: ' + bytes(store.used) + ' из ' + bytes(cfg.maxBytes) + ' (' + num(pct, 0) + ' %)' +
             (store.statfs.free !== null ? ' · свободно на сервере ' + bytes(store.statfs.free) : '') + '</p>';
-        if (pct >= 100) b += '<p class="warn">Место для поездок кончилось — новые сегменты не принимаются (RECV_MAX_BYTES).</p>';
+        if (pct >= 100) b += '<p class="warn">Место для поездок кончилось: новые не принимаются. Машина хранит их у себя, но места в ней только на несколько часов езды: потом самые старые из них пропадут. Удалите ненужные поездки или дайте серверу больше места, и машина пришлёт то, что ждёт. ' + HELP.room + '</p>';
         else if (pct >= 80) b += '<p class="warn">Место для поездок почти кончилось.</p>';
+        const over = pct >= 100 ? [] : store.over(keys.senders());
+        if (over.length) b += '<p class="warn">Новые поездки не принимаются от: ' + esc(over.join(', ')) + '. Своя часть места занята, остаток придержан для других машин. Эта машина хранит новые поездки у себя, но места в ней только на несколько часов езды: потом самые старые из них пропадут. Удалите ненужные поездки или дайте серверу больше места, и машина пришлёт то, что ждёт. ' + HELP.room + '</p>';
         if (pend) b += '<p class="warn"><a href="/cars">Ждут подтверждения: ' + pend + '</a></p>';
         if (!trips.length) {
             b += '<p>Поездок пока нет. Подключите машину на странице <a href="/cars">«Машины и сопряжение»</a>.</p>';
             return H.sendHtml(res, 200, page('Поездки', b));
         }
         b += '<div class="wrap"><table><tr><th>Начало</th>' + (manyCars ? '<th>Машина</th>' : '') +
-            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Сегменты</th><th>Размер</th></tr>';
+            '<th>Длительность</th><th>Км</th><th>Макс. км/ч</th><th>Макс. об/мин</th><th>Наддув, бар</th><th>Масло, °C</th><th>ОЖ, °C</th><th>КПП, °C</th><th>Минуты записи</th><th>Размер</th></tr>';
         trips.forEach((t) => {
             const boost = Math.max(t.max.boost_fes_kpa === undefined ? -Infinity : t.max.boost_fes_kpa, t.max.boost_dme_kpa === undefined ? -Infinity : t.max.boost_dme_kpa);
-            const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>');
+            const segs = t.segs + (t.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(t.missing)) + '</span>' : '') + (t.final ? '' : ' <span class="muted">(не закончена)</span>') + (t.copy ? ' <span class="muted">копия</span>' : '');
             b += '<tr><td><a href="/t/' + esc(t.car) + '/' + esc(t.trip) + '">' + (t.timeKnown ? date(t.start) : 'время неизвестно · ' + esc(t.trip)) + '</a></td>' +
                 (manyCars ? '<td>' + esc(t.car) + '</td>' : '') +
                 '<td>' + dur(t.duration_ms) + '</td><td>' + num(t.dist_m / 1000, 1) + '</td><td>' + num(t.max.speed_kmh, 0) + '</td><td>' + num(t.max.rpm, 0) +
@@ -203,17 +214,21 @@ function make(ctx) {
             '<dt>Температуры, макс.</dt><dd>масло ' + temp('oil_temp_c') + ' °C, ОЖ ' + temp('coolant_temp_c') + ' °C, КПП ' + temp('gearbox_oil_temp_c') + ' °C, впуск ' + temp('intake_temp_c') + ' °C</dd>' +
             '<dt>Снаружи</dt><dd>' + num(v.min.ambient_temp_c, 1) + ' … ' + num(v.max.ambient_temp_c, 1) + ' °C</dd>' +
             '<dt>Перегрузки</dt><dd>продольные ' + num(v.min.g_long, 2) + ' … ' + num(v.max.g_long, 2) + ' g, боковые ' + num(v.min.g_lat, 2) + ' … ' + num(v.max.g_lat, 2) + ' g</dd>' +
-            '<dt>Сегменты</dt><dd>' + v.segs + (v.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(v.missing)) + '</span>' : '') +
+            '<dt>Минуты записи</dt><dd>' + v.segs + (v.missing.length ? ' <span class="warn">пропущены ' + esc(ranges(v.missing)) + '</span>' : '') +
             (v.final ? '' : ' <span class="muted">(последний ещё не пришёл)</span>') + (v.variants ? ' · другие версии: ' + v.variants : '') + '</dd>' +
-            '<dt>Данные</dt><dd>' + v.rows + ' ' + plural(v.rows, 'строка', 'строки', 'строк') + ', ' + bytes(v.bytes) + (v.app ? ' · Cat Clusters ' + esc(v.app) : '') + '</dd>' +
+            '<dt>Данные</dt><dd>' + v.rows + ' ' + plural(v.rows, 'строка', 'строки', 'строк') + ', ' + bytes(v.bytes) + (v.app ? ' · ' + nameOf({ name: v.by }) + ' ' + esc(v.app) : '') + '</dd>' +
             '</dl></div>';
+        const copy = store.copyOf(car, tripId);
+        if (copy) {
+            b += '<p class="box">Копия: эту дорогу записали два приложения. В суммах и рекордах считается <a href="/t/' + esc(car) + '/' + esc(copy) + '">запись подлиннее</a>, поэтому отчёта здесь нет. Сама запись цела.</p>';
+        }
         if (!v.timeKnown) b += '<p class="warn">Часы машины не были выставлены: время записи неизвестно, на графиках — минуты от начала.</p>';
-        else if (v.clock === 'partial') b += '<p class="muted">Часть сегментов записана до того, как машина выставила часы; их время досчитано по соседним.</p>';
-        if (v.lost) b += '<p class="warn">Машина потеряла ' + v.lost + ' ' + plural(v.lost, 'сегмент', 'сегмента', 'сегментов') + ' этой поездки: на флеше кончилось место.</p>';
-        if (v.warn) b += '<p class="muted">В ' + v.warn + ' ' + plural(v.warn, 'сегменте', 'сегментах', 'сегментах') + ' были испорченные ячейки — они оставлены пустыми.</p>';
+        else if (v.clock === 'partial') b += '<p class="muted">Часть записи сделана до того, как машина выставила часы; их время досчитано по соседним.</p>';
+        if (v.lost) b += '<p class="warn">Машина потеряла ' + v.lost + ' ' + plural(v.lost, 'минуту', 'минуты', 'минут') + ' этой поездки: на флеше кончилось место.</p>';
+        if (v.warn) b += '<p class="muted">В ' + v.warn + ' ' + plural(v.warn, 'минуте', 'минутах', 'минутах') + ' записи были испорченные ячейки — они оставлены пустыми.</p>';
         // the modules' boxes (server/receiver.js MODULE_FILES): a module that throws is logged, the page still shows
         for (const mod of ctx.mods || []) {
-            if (typeof mod.tripBox !== 'function') continue;
+            if (typeof mod.tripBox !== 'function' || (copy && mod.name === 'reports')) continue;
             try { b += (await mod.tripBox(car, tripId, v)) || ''; } catch (e) { ctx.log.error('trip_box', { name: mod.name, msg: String(e && (e.code || e.message) || e) }); }
         }
         const base = '/t/' + esc(car) + '/' + esc(tripId);
@@ -277,7 +292,7 @@ function make(ctx) {
             'content-type': 'text/csv; charset=utf-8',
             'content-disposition': 'attachment; filename="' + car + '_' + tripId + (excel ? '_excel' : '') + '.csv"'
         }));
-        await T.writeCsv(res, t, (seq) => store.readSegGz(car, tripId, seq), { excel, tz: cfg.tz, unzipMax: cfg.unzipMax });
+        await T.writeCsv(res, t, (seq) => store.openSegGz(car, tripId, seq), { excel, tz: cfg.tz, unzipMax: cfg.unzipMax });
     }
 
     async function gpx(req, res, car, tripId) {
@@ -287,7 +302,7 @@ function make(ctx) {
             'content-type': 'application/gpx+xml; charset=utf-8',
             'content-disposition': 'attachment; filename="' + car + '_' + tripId + '.gpx"'
         }));
-        await T.writeGpx(res, t, (seq) => store.readSegGz(car, tripId, seq), { unzipMax: cfg.unzipMax });
+        await T.writeGpx(res, t, (seq) => store.openSegGz(car, tripId, seq), { unzipMax: cfg.unzipMax });
     }
 
     function logFile(req, res, car, name) {
@@ -312,23 +327,23 @@ function make(ctx) {
         const pend = keys.pendingList();
         const left = keys.windowLeft();
         // ?m=open is what the page reloads every 10 s while open: once the window ran out it says so, not «открыто»
-        const mk = url.searchParams.get('m');
-        const m = Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' ? null : MSG[mk]) : null;
-        let b = '<h1>Машины и сопряжение</h1>' + (m ? '<p class="box">' + esc(m) + '</p>' : '');
+        const mk = url.searchParams.get('m'), who = ctx.mods.find((x) => x.name === 'logins') || null, LMSG = Object.assign(Object.create(null), who && who.MSG);
+        const m = mk in LMSG ? LMSG[mk] : Object.prototype.hasOwnProperty.call(MSG, mk) ? (mk === 'open' && !(left > 0) ? MSG.expired : mk === 'expired' || mk === 'unread' ? null : MSG[mk]) : null;
+        let b = '<h1>Машины и сопряжение</h1>' + (keys.unread ? '<p class="box warn">' + esc(MSG.unread) + '</p>' : '') + (m ? '<p class="box' + (mk === 'failed' || mk === 'gone' ? ' warn' : '') + '">' + esc(m) + '</p>' : '');
         b += '<h2>Сопряжение</h2>';
-        if (cfg.pair === 'off') b += '<p>Сопряжение выключено (RECV_PAIR=off).</p>';
+        if (cfg.pair === 'off') b += '<p>Подключение новых машин выключено в настройках сервера. ' + HELP.pair + '</p>';
         else if (left > 0) {
-            b += '<p>Сопряжение открыто ещё ' + Math.max(1, Math.ceil(left / 60000)) + ' мин. В машине: «Ещё › Самописец › Сервер» — наберите адрес этого сайта. ' +
+            b += '<p>Сопряжение открыто ещё ' + Math.max(1, Math.ceil(left / 60000)) + ' мин. ' + HOW + ' Наберите адрес этого сайта. ' +
                 'Здесь появится код: сверьте его с кодом на экране машины и нажмите «Принять».</p>' +
                 '<form method="post" action="/cars/close"><button>Закрыть сопряжение</button></form>';
         } else {
-            b += '<p>Чтобы подключить машину, откройте сопряжение, затем в машине: «Ещё › Самописец › Сервер» — наберите адрес этого сайта.</p>' +
+            b += '<p>Чтобы подключить машину, откройте сопряжение и наберите в машине адрес этого сайта. ' + HOW + '</p>' +
                 '<form method="post" action="/cars/open"><button>Открыть сопряжение на 10 минут</button></form>';
         }
         if (pend.length) {
-            b += '<div class="wrap"><table><tr><th>Код</th><th>Машина</th><th>Версия</th><th>Адрес</th><th>Когда</th><th></th></tr>';
+            b += '<div class="wrap"><table><tr><th>Код</th><th>Машина</th><th>Приложение</th><th>Адрес</th><th>Когда</th><th></th></tr>';
             pend.forEach((p) => {
-                b += '<tr><td class="code">' + esc(p.code.slice(0, 3) + ' ' + p.code.slice(3)) + '</td><td>' + esc(p.car) + '</td><td>' + esc(p.app || '—') +
+                b += '<tr><td class="code">' + esc(p.code.slice(0, 3) + ' ' + p.code.slice(3)) + '</td><td>' + esc(p.car) + '</td><td>' + (p.app ? nameOf(p) + ' ' + esc(p.app) : '—') +
                     '</td><td>' + esc(p.ip || '—') + '</td><td>' + date(p.at) + '</td><td>' +
                     '<form method="post" action="/cars/approve"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Принять</button></form> ' +
                     '<form method="post" action="/cars/reject"><input type="hidden" name="id" value="' + esc(p.id) + '"><button>Отклонить</button></form></td></tr>';
@@ -343,20 +358,30 @@ function make(ctx) {
         for (const c of list) {
             b += '<h3>' + esc(c.car) + '</h3>';
             if (c.keys.length) {
-                b += '<div class="wrap"><table><tr><th>Ключ</th><th>Добавлен</th><th>Последний раз</th><th>Версия</th><th></th></tr>';
+                b += '<div class="wrap"><table><tr><th>Ключ</th><th>Добавлен</th><th>Последний раз</th><th>Приложение</th><th></th></tr>';
                 c.keys.forEach((k1) => {
-                    b += '<tr><td><code>' + esc(k1.fp) + '</code></td><td>' + (k1.static ? 'RECV_TOKENS (для проверки)' : date(k1.added)) + '</td><td>' +
-                        (k1.used ? date(k1.used) : '—') + '</td><td>' + esc(k1.app || '—') + '</td><td>' +
+                    b += '<tr><td><code>' + esc(k1.fp) + '</code></td><td>' + (k1.static ? 'из настроек сервера (для проверки)' : date(k1.added)) + '</td><td>' +
+                        (k1.used ? date(k1.used) : '—') + '</td><td>' + (k1.app ? nameOf(k1) + ' ' + esc(k1.app) + (k1.cc ? ' <span class="muted">(Cat Clusters ' + esc(k1.cc) + ')</span>' : '') : '—') + '</td><td>' +
                         (k1.static ? '' : '<form method="post" action="/cars/revoke"><input type="hidden" name="car" value="' + esc(c.car) +
                             '"><input type="hidden" name="fp" value="' + esc(k1.fp) + '"><button>Отключить ключ</button></form>') + '</td></tr>';
                 });
                 b += '</table></div>';
             } else b += '<p class="muted">Ключей нет: машина не сможет отправлять, пока её не подключат снова.</p>';
+            const mine = keys.isMine(c.car);
+            b += '<p>' + (mine ? 'Моя машина: получает и камеры из купленных баз.' : 'Не отмечена как ваша: получает только открытые камеры.') + '</p>' +
+                '<form method="post" action="/cars/mine"><input type="hidden" name="car" value="' + esc(c.car) + '"><input type="hidden" name="on" value="' + (mine ? '0' : '1') +
+                '"><button>' + (mine ? 'Снять отметку «моя машина»' : 'Это моя машина') + '</button></form>';
             const logs = await store.listLogs(c.car);
             if (logs.length) {
                 b += '<p>Журналы приложения: ' + logs.slice(0, 5).map((l) => '<a href="/cars/' + esc(c.car) + '/logs/' + esc(l.name) + '">' + esc(l.name) + '</a> (' + bytes(l.bytes) + ')').join(', ') +
                     (logs.length > 5 ? ' и ещё ' + (logs.length - 5) : '') + '</p>';
             }
+        }
+        const logins = who ? who.rows(req) : [];
+        if (logins.length) {
+            b += '<h2>Входы на сайт</h2><div class="wrap"><table><tr><th>Устройство</th><th>Вошёл</th><th>Был на сайте</th></tr>' +
+                logins.map((l) => '<tr><td>' + esc(l.ua === 'unknown' ? 'неизвестное устройство' : l.ua) + (l.me ? ' (это вы)' : '') + '</td><td>' + date(l.created) + '</td><td>' + date(l.seen) + '</td></tr>').join('') + '</table></div>' +
+                (logins.length > 1 ? '<form method="post" action="/logins/others"><button>Закрыть остальные</button></form>' : '');
         }
         const refresh = left > 0 && !pend.length ? '<meta http-equiv="refresh" content="10">' : '';
         H.sendHtml(res, 200, page('Машины и сопряжение', b, refresh));
@@ -385,6 +410,12 @@ function make(ctx) {
             const car = form.get('car') || '', fp = form.get('fp') || '';
             const ok = F.CAR_RE.test(car) && await keys.revoke(car, fp);
             return H.redirect(res, '/cars' + (ok ? '?m=revoked' : ''));
+        }
+        if (name === 'mine') {
+            const car = form.get('car') || '', on = form.get('on');
+            const known = F.CAR_RE.test(car) && (on === '1' || on === '0') && (keys.carsList().some((c) => c.car === car) || (await store.carsOnDisk()).indexOf(car) >= 0);
+            if (!known) return H.redirect(res, '/cars');
+            return H.redirect(res, '/cars?m=' + (!(await keys.setMine(car, on === '1')) ? 'failed' : on === '1' ? 'mine' : 'notmine'));
         }
         return notFound(res);
     }

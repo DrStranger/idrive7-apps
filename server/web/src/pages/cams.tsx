@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { postTo, useData } from '@/lib/api';
 import type { Cams } from '@/lib/types';
-import { num } from '@/lib/format';
+import { num, plural } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Failed, Loading, Note, PageHeader, Section } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -45,7 +45,7 @@ function AcceptMark({ x, busy, act }: { x: Mark; busy: boolean; act: (path: stri
   const [c, setC] = useState(a ? a.c : '');
   if (x.accept && 'hide' in x.accept) {
     return (
-      <Button size="sm" disabled={busy} onClick={() => act('/cams/mark_accept', { id: x.id })}>
+      <Button size="sm" disabled={busy} onClick={() => act('/cams/mark_accept', { car: x.car, id: x.id })}>
         Принять: скрыть камеру
       </Button>
     );
@@ -56,7 +56,7 @@ function AcceptMark({ x, busy, act }: { x: Mark; busy: boolean; act: (path: stri
       className="flex flex-wrap items-end gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        act('/cams/mark_accept', { id: x.id, t, p, v, d, c });
+        act('/cams/mark_accept', { car: x.car, id: x.id, t, p, v, d, c });
       }}
     >
       <label className="flex flex-col gap-1">
@@ -161,6 +161,32 @@ function AddRecord({ d, busy, act }: { d: Cams; busy: boolean; act: (path: strin
 
 const GRID = 'lg:grid-cols-[minmax(0,1.3fr)_150px_70px_70px_80px_minmax(0,1.7fr)_70px]';
 
+/** All that waits from one car at one press: asked first, with how many they are. */
+function RejectAll({ car, n, busy, go }: { car: string; n: number; busy: boolean; go: () => void }) {
+  const [ask, setAsk] = useState(false);
+  if (!ask)
+    return (
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk(true)}>
+        Отклонить все от {car} ({num(n)})
+      </Button>
+    );
+  return (
+    <div role="group" aria-label={'Отклонить все от ' + car} className="border-destructive border-l-2 pl-3.5">
+      <p className="text-sm">
+        Отклонить {num(n)} {plural(n, 'отметку', 'отметки', 'отметок')} машины {car}? Вернуть их к решению будет нельзя.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => { setAsk(false); go(); }}>
+          Отклонить {num(n)}
+        </Button>
+        <Button size="sm" variant="ghost" autoFocus onClick={() => setAsk(false)}>
+          Отмена
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export default function CamsPage() {
   const [sp, setSp] = useSearchParams();
   const m = sp.get('m');
@@ -260,11 +286,11 @@ export default function CamsPage() {
         </div>
         <div>
           <div className="label mb-3">Отметок ждут</div>
-          <div className={cn('fig text-[44px] sm:text-[56px]', d.marksTotal > 0 && '!text-warn')}>{d.marksTotal}</div>
+          <div className={cn('fig text-[44px] sm:text-[56px]', (d.marksTotal ?? 0) > 0 && '!text-warn')}>{d.marksTotal ?? '—'}</div>
         </div>
         <div>
           <div className="label mb-3">Своих записей</div>
-          <div className="fig text-[44px] sm:text-[56px]">{d.manualTotal}</div>
+          <div className="fig text-[44px] sm:text-[56px]">{d.manualTotal ?? '—'}</div>
         </div>
       </div>
 
@@ -420,12 +446,13 @@ export default function CamsPage() {
 
       <Section title="Отметки из машины" sub="Водитель нажимает кнопку, проехав камеру; место уже сдвинуто назад по ходу на 2 секунды.">
         <div id="mark">{here('marks')}</div>
-        {(d.marks.length > 0 || d.manual.length > 0 || d.hidden.length > 0) && (
+        {(d.marks.length > 0 || d.manual.length > 0 || d.accepted.length > 0 || d.hidden.length > 0) && (
           <div className="mb-6">
             <PointsMap
               points={([] as MapPoint[])
-                .concat(d.marks.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'mark' as const, label: x.when + ' · ' + x.kindRu })))
+                .concat(d.marks.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'mark' as const, label: x.when + ' · ' + x.kindRu + ' · ' + x.car })))
                 .concat(d.manual.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'own' as const, label: x.typeRu + (x.maxspeed ? ' ' + x.maxspeed + ' км/ч' : '') + (x.note ? ' · ' + x.note : '') })))
+                .concat(d.accepted.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'own' as const, label: x.typeRu + (x.maxspeed ? ' ' + x.maxspeed + ' км/ч' : '') })))
                 .concat(d.hidden.map((x) => ({ lat: x.lat, lon: x.lon, kind: 'hidden' as const, label: 'скрыта: ' + x.typeRu })))}
             />
             <div className="text-faint mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
@@ -442,27 +469,35 @@ export default function CamsPage() {
           </div>
         )}
         {!d.marks.length ? (
-          <p className="text-muted-foreground text-sm">Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.</p>
+          <p className="text-muted-foreground text-sm">{d.marksTotal === null ? 'Отметки сейчас не прочитать, они не пропали.' : 'Отметок нет. Машина пришлёт их, когда водитель нажмёт кнопку.'}</p>
         ) : (
           <div>
             {d.marks.map((x) => (
-              <div key={x.id} className="border-hair border-b py-4">
+              <div key={x.car + ':' + x.id} className="border-hair border-b py-4">
                 <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                   <span className="fig text-[20px]">{x.when}</span>
                   <span className="text-white">{x.kindRu}</span>
                   <span className="text-faint font-mono text-[12.5px]">{num(x.kmh)} км/ч</span>
                   <span className="text-muted-foreground text-[13px]">ближайшая: {x.near}</span>
+                  <span className="text-faint text-[13px]">машина {x.car}</span>
                   <MapLink lat={x.lat} lon={x.lon} />
                 </div>
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <AcceptMark x={x} busy={busy} act={(p, f) => act('marks', p, f)} />
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => act('marks', '/cams/mark_reject', { id: x.id })}>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => act('marks', '/cams/mark_reject', { car: x.car, id: x.id })}>
                     Отклонить
                   </Button>
                 </div>
               </div>
             ))}
-            {d.marksTotal > d.marks.length && <p className="text-faint mt-3 text-xs">Показаны {d.marks.length} последних из {num(d.marksTotal)}.</p>}
+            {(d.marksTotal ?? 0) > d.marks.length && <p className="text-faint mt-3 text-xs">Показаны {d.marks.length} последних из {num(d.marksTotal ?? 0)}.</p>}
+            {d.marksCars.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {d.marksCars.map((x) => (
+                  <RejectAll key={x.car} car={x.car} n={x.n} busy={busy} go={() => act('marks', '/cams/marks_reject', { car: x.car })} />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </Section>
@@ -470,7 +505,7 @@ export default function CamsPage() {
       <Section title="Свои записи">
         <div id="man">{here('manual')}</div>
         {!d.manual.length ? (
-          <p className="text-muted-foreground mb-6 text-sm">Своих записей нет.</p>
+          <p className="text-muted-foreground mb-6 text-sm">{d.manualTotal === null ? 'Свои записи сейчас не прочитать, они не пропали.' : 'Своих записей нет.'}</p>
         ) : (
           <div className="mb-6">
             {d.manual.map((x) => (
@@ -489,7 +524,25 @@ export default function CamsPage() {
                 </Button>
               </div>
             ))}
-            {d.manualTotal > d.manual.length && <p className="text-faint mt-3 text-xs">Показаны {d.manual.length} из {num(d.manualTotal)}.</p>}
+            {(d.manualTotal ?? 0) > d.manual.length && <p className="text-faint mt-3 text-xs">Показаны {d.manual.length} из {num(d.manualTotal ?? 0)}.</p>}
+          </div>
+        )}
+        {d.accepted.length > 0 && (
+          <div className="mb-6">
+            <div className="label mb-1">Камеры по отметкам из машины</div>
+            {d.accepted.map((x) => (
+              <div key={x.car + ':' + x.id} className="border-hair flex flex-wrap items-center gap-x-5 gap-y-1 border-b py-3 text-[13px]">
+                <span className="text-white">{x.typeRu}</span>
+                <span className="font-mono text-[#c9ccd1]">{x.maxspeed ? x.maxspeed + ' км/ч' : '—'}</span>
+                <span className="text-faint font-mono">{x.dir}</span>
+                <span className="text-muted-foreground">{x.ccRu}</span>
+                <MapLink lat={x.lat} lon={x.lon} />
+                <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive ml-auto" disabled={busy} onClick={() => act('manual', '/cams/unhide', { car: x.car, id: x.id })}>
+                  Удалить
+                </Button>
+              </div>
+            ))}
+            {d.acceptedTotal > d.accepted.length && <p className="text-faint mt-3 text-xs">Показаны {d.accepted.length} из {num(d.acceptedTotal)}.</p>}
           </div>
         )}
         <AddRecord d={d} busy={busy} act={(p, f) => act('manual', p, f)} />
@@ -501,12 +554,12 @@ export default function CamsPage() {
           <p className="text-muted-foreground text-sm">Скрытых камер нет.</p>
         ) : (
           d.hidden.map((x) => (
-            <div key={x.mark} className="border-hair flex flex-wrap items-center gap-x-5 gap-y-1 border-b py-3 text-[13px]">
+            <div key={x.car + ':' + x.mark} className="border-hair flex flex-wrap items-center gap-x-5 gap-y-1 border-b py-3 text-[13px]">
               <span className="text-white">{x.typeRu}</span>
               <span className="font-mono text-[#c9ccd1]">{x.maxspeed ? x.maxspeed + ' км/ч' : '—'}</span>
               <span className="text-muted-foreground">{x.ccRu}</span>
               <MapLink lat={x.lat} lon={x.lon} />
-              <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={() => act('hidden', '/cams/unhide', { id: x.mark })}>
+              <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={() => act('hidden', '/cams/unhide', x.car ? { car: x.car, id: x.mark } : { id: x.mark })}>
                 Вернуть
               </Button>
             </div>

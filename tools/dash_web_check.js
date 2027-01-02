@@ -208,7 +208,7 @@ function pure() {
 async function pageWay() {
     const s = await scene();
     let l = await s.list();
-    is([l.car, l.items, l.leaving, l.message, l.trouble, l.needApp, l.max], [CAR, [], 0, null, null, '0.40.0', { all: 30, sent: 12, versions: 20, bytes: 65536 }], '2 nothing yet: the whole answer');
+    is([l.car, l.items, l.leaving, l.message, l.trouble, l.needApp, l.max], [CAR, [], 0, null, null, '0.40.0', { all: 30, sent: 12, versions: 999, bytes: 65536 }], '2 nothing yet: the whole answer');
     is(l.cars, [{ car: CAR, paired: true, seen: null, asked: null, app: null, canDraw: null }], '2 ... the paired car, not heard yet');
     ok(!fs.existsSync(path.join(s.root, CAR)), '2 ... looking makes no folder for a car');
     const app = (await s.get('/ui/api/app')).json;
@@ -589,12 +589,12 @@ async function limits() {
     is(await s.act('send', { id: ids[3] }), '/dash/' + ids[3] + '?m=sent', '9 ... a newer version of one of the twelve is not a 13th');
     await s.act('delete', { id: ids[5] });
     is([await s.act('send', { id: ids[12] }), (await s.ask()).json.items.length, (await s.save({ id: '', base: 0, doc: docOf() })).status], ['/dash/' + ids[12] + '?m=sent', 12, 200], '9 one deleted: there is room for both');
-    // 20 older versions
+    // the older versions
     const id = ids[0];
     let n = (await s.card(id)).n;
     for (let i = 0; i < 25; i++) { await s.save({ id, base: n++, doc: docOf({ x: 100 + i }) }); await s.act('send', { id }); }
     const one = await s.one(id);
-    is([one.sent.rev, one.versions.length, one.versions[0].rev, one.versions[19].rev, ls(path.join(s.root, CAR, 'old')).filter((f) => f.indexOf(id) === 0).length], [26, 20, 25, 6, 20], '9 twenty older versions, the oldest go');
+    is([one.sent.rev, one.versions.length, one.versions[0].rev, one.versions[24].rev, ls(path.join(s.root, CAR, 'old')).filter((f) => f.indexOf(id) === 0).length], [26, 25, 25, 1, 25], '9 every version that was sent stays');
     ok(CORE.check((await s.one(id, '?rev=6')).doc).ok, '9 ... the oldest of them can be read');
     // the last rev
     await s.end();
@@ -659,7 +659,7 @@ async function noRoom() {
         const x = await s.ask({ h: six(id) + 's1' });
         is([x.status, x.json.error, x.json.retry], [404, 'none_yet', 'later'], '10 ' + what + ' cannot be read: the car gets no list at all (an empty one would take its dashboards away)');
         is([(await s.file(id)).status, (await s.save({ id: '', base: 0, doc: docOf() })).status, (await s.save({ id, base: 1, doc: docOf() })).status >= 400], [404, 507, true], '10 ... nothing is written over what cannot be seen');
-        ok(/chown/.test((await s.list()).trouble || ''), '10 ... the page says what to do on the server', (await s.list()).trouble);
+        ok(/не удалены.*README, раздел «Нет доступа к файлам»/.test((await s.list()).trouble || ''), '10 ... the page says that nothing is gone, and what to do', (await s.list()).trouble);
         is((await RC.send(s.srv, { path: '/api/v1/ping', headers: carHead() })).status, 200, '10 ... the rest of the server works');
         fs.chmodSync(d, 0o700);
         NOW += 5000;
@@ -809,6 +809,21 @@ async function damaged() {
         const c = await s.card(id);
         is([c && c.name, c && c.sent.rev, (await s.ask()).json.items.length], ['Ночная', 1, 2], s.what + ': what was sent is the draft again');
         is([(await s.save({ id, base: 2, doc: docOf({ x: 77 }) })).status, (await s.save({ id, base: c.n, doc: docOf({ x: 77 }) })).status], [409, 200], s.what + ': a tab that was open before is told');
+        await s.end();
+    }
+    // both broken: the newest good version of those sent before is the draft, whatever he does with the broken copies
+    for (const live of [true, false]) {
+        s = await hurt('the draft and the sent file, ' + (live ? 'found at the start' : 'put aside by a server of before'), (f) => {
+            fs.mkdirSync(f('old'), { recursive: true });
+            for (const rev of [1, 2]) fs.writeFileSync(f('old/' + id + '.' + rev + '.json'), rev === 2 ? 'x' : fs.readFileSync(f(id + '.sent.json')));
+            for (const n of [id + '.json', id + '.sent.json']) { fs.writeFileSync(f(n), 'x'); if (!live) fs.renameSync(f(n), f(n + '.broken')); }
+        });
+        const c = await s.card(id);
+        is([c && c.name, ls(path.join(s.root, CAR, 'old')).length], ['Ночная', 2], s.what + ': an older good one is the draft');
+        await s.end();
+        ls(path.join(s.root, CAR)).filter((f) => /\.broken\d*$/.test(f)).forEach((f) => fs.unlinkSync(path.join(s.root, CAR, f)));
+        await s.start();
+        is([(await s.card(id) || {}).name, ls(path.join(s.root, CAR, 'old')).length], ['Ночная', 2], s.what + ': the broken copies deleted, started again: it is there, and what was sent before');
         await s.end();
     }
     s = await hurt('index.json gone', (f) => fs.unlinkSync(f('index.json')));

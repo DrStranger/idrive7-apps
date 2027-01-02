@@ -231,8 +231,8 @@ function make(o) {
 
     async function view(car) {
         try {
-            // BMW's car has no id of ours: it is the one that drove last, and the owner has one
-            if (typeof car === 'string' && car !== await o.newestCar()) return null;
+            // (which of two cars BMW tells of: whose(), not who drove last)
+            if (typeof car === 'string' && !(await isIts(car))) return null;
             const now = cfg.now(), st = await readStatus(now), F = (await readState(now, st !== null)).F, C = await readControl(), p = text.parts(now);
             const on = State.fresh(st, now) && st.state === 'on';
             const v = State.view({
@@ -390,7 +390,8 @@ function make(o) {
             if (!State.fresh(st, now)) return back('bmw_down');
             const C = await readControl(), fits = Object.prototype.hasOwnProperty.call(FITS, name) ? FITS[name] : [];
             if (State.pend(st, C, true) !== null) return back('bmw_busy');
-            if (fits.indexOf(st.state) < 0) return back(name === 'connect' && st.state === 'off' ? 'bmw_noid' : 'bmw_no');
+            const kept = name === 'disconnect' && st.state === 'off' && st.kept;       // no Client ID any more, but BMW's login is still there: forgotten here alone
+            if (fits.indexOf(st.state) < 0 && !kept) return back(name === 'connect' && st.state === 'off' ? 'bmw_noid' : 'bmw_no');
             if (name === 'refresh') {
                 if (st.api.rest > now) return back('bmw_limit');
                 if (!(st.api.hand > 0)) return back('bmw_often');
@@ -408,7 +409,7 @@ function make(o) {
                 return back('bmw_nodir');
             }
             log.info('bmw_action', { kind: name, n, result: 'ok' });
-            return back(name === 'disconnect' ? (st.state === 'wait' ? 'bmw_cancel' : 'bmw_disconnect') : 'bmw_' + name);
+            return back(name === 'disconnect' ? (kept ? 'bmw_forget' : st.state === 'wait' ? 'bmw_cancel' : 'bmw_disconnect') : 'bmw_' + name);
         } catch (e) {
             log.warn('bmw_action', { kind: name, result: 'error', reason: e.code || 'error' });
             return back('error');
@@ -469,7 +470,7 @@ function make(o) {
         }
         const r = await readState(now, true);
         if (r.cannot) return;
-        const f = r.F.f, trips = tripsOf(await o.newestCar(), now);
+        const f = r.F.f, its = (await whose()).car, trips = tripsOf(its === null ? await o.newestCar() : its, now);
         // where it was seen shut last: written down once a parking, before the verdict that reads it
         const shut = { lock: State.shutAt('lock', f) || led.shut.lock, open: State.shutAt('open', f) || led.shut.open };
         if (shut.lock !== led.shut.lock || shut.open !== led.shut.open) {

@@ -88,6 +88,14 @@ function make(o) {
         return { key: other && !second ? fullKey : null, values, said: Intervals.cleanSaid((second || first).rows) };
     }
 
+    /** Under which keys the bridge may have asked about this car, and about no other (keep_job.js: he deletes the car). */
+    async function askedOf(car) {
+        const papers = (await rs.papers()).papers, keys = async (c) => { const v = Card.forClaude(cardOf(await parts(c), recordsOf(papers, c)).card); return v ? [keyOf(v, NAMED), keyOf(v, NAMED.concat(BUILT))] : []; };
+        const mine = await keys(car), rest = [];
+        for (const c of await rs.cars()) if (c !== car) rest.push(...await keys(c));
+        return mine.filter((k) => rest.indexOf(k) < 0);
+    }
+
     /** How the car is driven, by the trips of its index: the length from the index, else from the odometer. */
     async function useOf(car, rows, day) {
         const trips = (await rs.index(car)).trips, odo = new Map(rows.map((r) => [r.trip, isNum(r.odo0) && isNum(r.odo1) ? r.odo1 - r.odo0 : null]));
@@ -257,7 +265,7 @@ function make(o) {
         } catch (e) { failure(e); }
     }
 
-    return { count, mark, card, intervals, line, done, oil, step };
+    return { count, mark, card, intervals, askedOf, line, done, oil, step };
 }
 
 module.exports = { make, powerOf };

@@ -301,6 +301,18 @@ async function checkApi() {
     await sweep();
     await mark({ do: 'done', row: 'oil', date: '2026-12-10' }, CARB);
     is([rowOf(await table(CARB), 'oil').state !== 'none', rowOf(await table(), 'oil').state, (await table(CARB)).odo.km, Object.keys(readJ(file('papers', 'marks.json')).cars)], [true, 'none', 520, [CARB]], '3 two cars: each its own table and marks');
+    // the phone's own table is that of the car that drove last: what it marks without naming a car goes there, whoever drives meanwhile
+    const t0 = await table(), m0 = await app('health/mark', { id: hex(), rev: t0.rev, do: 'done', row: 'brake_fluid', date: '2026-12-10' }), c0 = await app('car/card', { id: hex(), rev: t0.card.rev, set: { gear: 'auto' } });
+    is([t0.car, m0.status, m0.json.health && m0.json.health.car, c0.status, c0.json.health && c0.json.health.car, rowOf(await table(CARB), 'brake_fluid').state], [CAR, 201, CAR, 201, CAR, 'none'], '3 ... without a car: into the table that the phone was given last');
+    await drive(NOW - HOUR, [520, 530], { car: CARB });
+    await sweep();
+    const m1 = await app('health/mark', { id: hex(), rev: m0.json.rev, do: 'done', row: 'battery', date: '2026-12-11' });
+    is([m1.status, m1.json.health && m1.json.health.car, (await table()).car, rowOf(await table(CARB), 'battery').state], [201, CAR, CARB, 'none'], '3 ... also when the other one drove since: it goes by what he sees');
+    is((await app('health/mark', { id: hex(), rev: 999, do: 'done', row: 'battery', date: '2026-12-11' })).json.field, 'car', '3 ... not with a number that this table never had');
+    await phone();             // one that has asked for no table yet
+    const whose = fs.readFileSync(file('papers', 'marks.json'), 'utf8'), lost = [await app('health/mark', { id: hex(), rev: 0, do: 'done', row: 'battery', date: '2026-12-10' }), await app('car/card', { id: hex(), rev: 0, set: { gear: 'auto' } })];
+    is([lost.map((x) => [x.status, x.json.error, x.json.field, x.json.retry, /Машин/.test(x.json.text)]), fs.readFileSync(file('papers', 'marks.json'), 'utf8') === whose], [Array(2).fill([422, 'bad_value', 'car', 'never', true]), true],
+        '3 ... a mark or a card that names no car is given to none of the two');
 }
 
 /* ======================= 4. the line of a paper's answer ======================= */
@@ -399,7 +411,7 @@ async function checkPages() {
     await send(oilOf('2026-12-10', 40500, { seller: '<b>Evil</b> & Co', next_service: { km: 41100, date: '' } }));
     await send(paper({ kind: 'service', date: '2026-12-09', odometer_km: 40480, services: ['brake_pads'], items: [work('Замена колодок <script>x</script>')] }));
     const j = await RC.get(srv, '/ui/api/health'), a = await app('health');
-    is([j.status, JSON.stringify(Object.assign({}, j.json, { cars: undefined })) === JSON.stringify(a.json), j.json.cars], [200, true, [CAR]], '6 /ui/api/health: the app\'s answer, and the cars');
+    is([j.status, JSON.stringify(Object.assign({}, j.json, { cars: undefined, counting: undefined })) === JSON.stringify(a.json), j.json.cars, j.json.counting], [200, true, [CAR], 0], '6 /ui/api/health: the app\'s answer, the cars, and how many trips are still being counted');
     is([(await RC.get(srv, '/ui/api/health', { auth: null })).status, (await RC.request(srv, { path: '/ui/api/health' })).status], [(await RC.get(srv, '/ui/api/car', { auth: null })).status, 401], '6 ... behind the login');
     const p = (await RC.get(srv, '/car/health')).text;
     ok(p.indexOf('<h1>Техсостояние</h1>') > 0 && /<td>Масло и фильтр/.test(p) && p.indexOf('&lt;b&gt;Evil&lt;/b&gt; &amp; Co') > 0 && p.indexOf('<b>Evil') < 0 && p.indexOf('<script>x') < 0, '6 the old page: the rows, the history; markup of a paper is text', p.slice(p.indexOf('<main>'), p.indexOf('<main>') + 900));

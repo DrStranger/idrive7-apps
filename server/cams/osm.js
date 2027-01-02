@@ -211,7 +211,8 @@ function road(parents) {
 }
 
 const day = (ts) => (typeof ts === 'string' && /^\d{4}-\d\d-\d\d/.test(ts) ? ts.slice(0, 10) : null);
-const pt = (m) => (m && typeof m.lat === 'number' && typeof m.lon === 'number' ? [m.lat, m.lon] : m && Array.isArray(m.geometry) && m.geometry.length && m.geometry[0] ? [m.geometry[0].lat, m.geometry[0].lon] : null);
+const okPair = (p) => (G.okPt(p.lat, p.lon) ? [p.lat, p.lon] : null);
+const pt = (m) => (m && typeof m.lat === 'number' && typeof m.lon === 'number' ? okPair(m) : m && Array.isArray(m.geometry) && m.geometry.length && m.geometry[0] ? okPair(m.geometry[0]) : null);
 
 function confidence(rec, nowMs) {
     let c = 0.6;
@@ -242,7 +243,7 @@ function parse(json, opts) {
                 continue;
             }
             if (e.type === 'node' && tags.highway === 'speed_camera') {
-                if (typeof e.lat !== 'number' || typeof e.lon !== 'number' || !isFinite(e.lat) || !isFinite(e.lon)) { out.errors++; continue; }
+                if (!G.okPt(e.lat, e.lon)) { out.errors++; continue; }
                 cams.set(e.id, e);
             } else if (e.type === 'way' && tags.highway) ways.set(e.id, e);
             else if (e.type === 'relation' && tags.type === 'enforcement') rels.push(e);
@@ -293,9 +294,10 @@ function parse(json, opts) {
                 const a = pt(from) || pt(devices[0]), b = pt(to) || pt(devices[devices.length - 1]);
                 if (!a || !b || (a[0] === b[0] && a[1] === b[1])) { out.errors++; continue; }
                 let line = [];
-                by('section').forEach((m) => { if (Array.isArray(m.geometry)) m.geometry.forEach((g) => { if (g && typeof g.lat === 'number') line.push([g.lat, g.lon]); }); });
+                by('section').forEach((m) => { if (Array.isArray(m.geometry)) m.geometry.forEach((g) => { if (g && G.okPt(g.lat, g.lon)) line.push([g.lat, g.lon]); }); });
                 const len = line.length > 1 ? G.lineLen(line) : G.dist(a[0], a[1], b[0], b[1]);
                 if (len < G.MIN_SECTION_M) { out.dropped++; continue; }
+                if (len > G.MAX_SECTION_M) { out.errors++; continue; }
                 const r = base('osm:r' + rel.id, 'r' + rel.id, a[0], a[1], edited);
                 r.type = 'average_section';
                 r.bearing = G.norm(G.bearing(a[0], a[1], b[0], b[1]));

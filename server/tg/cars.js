@@ -135,7 +135,7 @@ function make(o) {
     const { now, log, set, api, papers } = o;
     const outDir = path.join(o.dir, 'out'), inDir = path.join(o.dir, 'in'), tmp = path.join(o.dir, 'tmp-n'), main = path.join(outDir, 'cars.json');
     const fresh = () => ({ bills: 0, tries: 0, next: 0, why: null });
-    let cars = {}, bad = {}, job = fresh(), dirty = false, lookAt = 0, poor = null, asking = false, was = null;
+    let cars = {}, bad = {}, job = fresh(), dirty = false, lookAt = 0, poor = null, asking = null, unasked = false, was = null;      // asking: the key it is about; unasked: he deleted that car meanwhile
     const seen = new Map();                     // key -> since when it stands in the receiver's file
 
     async function save() {
@@ -167,7 +167,7 @@ function make(o) {
         const known = Object.keys(cars).length;
         if (set.key && o.look !== true) return { why: 'off', known };
         const why = papers.resting();
-        return { why: why === 'account' ? 'money' : why || (asking ? null : now() < job.next ? job.why || 'again' : poor), known };
+        return { why: why === 'account' ? 'money' : why || (asking !== null ? null : now() < job.next ? job.why || 'again' : poor), known };
     }
     async function tell() {
         const is = JSON.stringify(status());
@@ -201,15 +201,17 @@ function make(o) {
         bad[key] = paid + 1;
         job = { bills: Math.min(BILLS, job.bills + 1), tries: job.tries, next: t + LOST[Math.min(job.bills, LOST.length - 1)], why: 'again' };
         if (!(await save())) { back(); return; }
-        asking = true;
+        asking = key;
+        unasked = false;
         let r = null, got = null;
         try {
             got = await papers.buy(max, async () => {
                 r = await api.ask({ max_tokens: MAX_TOKENS, system: SYSTEM, messages: [{ role: 'user', content: question(card) }], output_config: { effort: EFFORT, format: { type: 'json_schema', schema: SCHEMA } } });
                 return { usd: Claude.verdict(r) === 'answer' ? Claude.cost(r.json) : r.status === 200 || (r.status === 0 && r.sent) ? max : 0 };
             });
-        } finally { asking = false; }
+        } finally { asking = null; }
         if (o.closed()) return;
+        if (unasked) { delete bad[key]; job = fresh(); await save(); return; }
         if (!got) { back(); await save(); return; }
         const v = Claude.verdict(r);
         if (v !== 'answer' && !got.usd) {
@@ -250,7 +252,12 @@ function make(o) {
         } catch (e) { log.error('tg_cars', { result: 'error', msg: String(e && (e.code || e.name) || 'error').slice(0, 60) }); }
     }
 
-    return { load, step, status, get cars() { return cars; } };
+    return { load, step, status, /** keys: only these; none: all of them. */
+        forget(keys) {
+            if (!keys) { cars = {}; return save(); }
+            keys.forEach((k) => { delete cars[k]; delete bad[k]; if (k === asking) unasked = true; });
+            return save();
+        }, get cars() { return cars; } };
 }
 
 module.exports = { make, cardOf, rowsOf, question, wordsOf, price, SCHEMA, SYSTEM, SHARE, BILLS, KEEP, MAX_TOKENS, EFFORT, LOST, WAIT, LOOK_MS, SETTLE_MS };

@@ -30,7 +30,7 @@
  *
  * { cars: ['<id>', ...],           the cars with reports, by name; [] before the first report
  *   car: '<id>' | null,            the one asked for when it is in cars, else the car of the newest trip
- *   counting: n,                   after an update: the older trips whose row is still to come (three a minute; without one
+ *   counting: n,                   after an update: the older trips whose row is still to come (report_web.js sweep; without one
  *                                  that failed); above 0 the rest is of a part of the history only: both pages say so and
  *                                  show none of it
  *   tyres: {
@@ -142,7 +142,7 @@ const TH = Object.freeze({
     curKm: 50, curL: 6,     // ... the current one
     series: 200,            // the page's trips ...
     tanks: 24,              // ... and tanks
-    marks: 40,              // changes of the wheels kept in wheels.json
+    marks: 200,             // changes of the wheels in wheels.json (two a year)
     undoMs: 7 * 86400000,   // «Отменить» is offered this long after the button
     before: 10              // trips the button can be put before
 });
@@ -182,8 +182,9 @@ function rowOf(trip, sort, start, end, h) {
 }
 
 /** What is usable of a health.json, by sort (then by trip). */
+const isTime = (v) => v === undefined || v === null || (isNum(v) && Math.abs(v) <= 8.64e15);        // (what a date can be)
 function clean(rows) {
-    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort))
+    return (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && typeof r.trip === 'string' && isNum(r.sort) && isTime(r.sort) && isTime(r.start) && isTime(r.end))
         .sort((a, b) => a.sort - b.sort || (a.trip < b.trip ? -1 : a.trip > b.trip ? 1 : 0));
 }
 
@@ -201,11 +202,11 @@ const qualified = (r) => isNum(r.n) && r.n >= TH.minRows && !!r.p20 && WHEELS.so
 
 /* ---------------- the changes of the wheels ---------------- */
 
-/** What is usable of wheels.json's marks, by place; one a place, the newest TH.marks places. */
+/** What is usable of wheels.json's marks, by place; one a place. More than TH.marks are refused where one is added (report_web.js): he made each of them. */
 function cleanMarks(list) {
     const by = new Map();
     (Array.isArray(list) ? list : []).forEach((m) => { if (m && isNum(m.at) && isNum(m.set)) by.set(m.at, { at: m.at, set: m.set }); });
-    return Array.from(by.values()).sort((a, b) => a.at - b.at).slice(-TH.marks);
+    return Array.from(by.values()).sort((a, b) => a.at - b.at);
 }
 
 /**

@@ -6,7 +6,7 @@
  *
  *   Pure:
  *   cleanList(value, now)        data/cardata/out/faults.json as parsed -> { at, n, whole, car, list: [{ unit, code }] } | null
- *   cleanLedger(value, now)      our own data/reports/bmw_faults.json -> the ledger (an empty one for anything else)
+ *   cleanLedger(value)           our own data/reports/bmw_faults.json -> the ledger (an empty one for anything else)
  *   merge(ledger, got, now)      the ledger after that reading: a new object; the same one when nothing changed
  *   join(ledger, memory, now)    BMW's ledger and what the car itself read (faults_car.js, or null) as one: a ledger too, its entries with now, from, seen_car, and with car_at,
  *                                cleared, car_units beside them, own: the car's is the newer. What the rest of these take is either
@@ -53,8 +53,10 @@
 const path = require('path');
 const IO = require('./report_io');
 const Paper = require('./paper');
+const Shape = require('./shape');
 const Rows = require('./health_rows');
 const T = require('./fault_table');
+const Older = require('./older');
 const { dateRu } = require('./report_text');
 
 const DAY = 86400000, MIN = 60000, T2020 = 1577836800000, AHEAD = 10 * MIN;
@@ -62,7 +64,6 @@ const FRESH_MS = 7 * DAY, GONE_MS = 30 * DAY;
 const LIST_MAX = 300, SEEN_MAX = 900, ASK_MAX = 60, SRC_MAX = 3;
 const STALE_MS = 15 * MIN;                      // the bridge pulses every 5 min (bmw_state.js STALE_MS)
 const MAX = { list: 32 * 1024, ledger: 256 * 1024, dict: 4 * 1024 * 1024 };
-const CANNOT = /^(E[A-Z0-9]+|error)$/;
 const CODE_RE = /^[0-9A-F]{6}$/, KEY_RE = /^(0|[1-9]\d{0,2}):([0-9A-F]{6})$/, CAR_RE = /^[0-9a-f]{16}$/;
 const SERIES_RE = /^[A-Z]{1,2}\d{2,3}$/;
 /** A page of the open web: https, a name with a dot, no user, no port. */
@@ -93,7 +94,8 @@ const NOW_MS = 7 * 86400000, NAMES_MAX = 8;
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const plain = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 const int = Number.isSafeInteger;
-const time = (v, now) => int(v) && v >= T2020 && v <= now + AHEAD;
+const time = (v, now) => int(v) && v >= T2020 && v <= now + AHEAD;          // of a list that comes now
+const wrote = Shape.clock;                                                 // of our own file: whatever the clock said when it was written (shape.js)
 const keyOf = (unit, code) => unit + ':' + code;
 const keyOk = (k) => { const m = typeof k === 'string' ? KEY_RE.exec(k) : null; return !!m && Number(m[1]) <= 255; };
 
@@ -114,17 +116,26 @@ function cleanList(x, now) {
 
 const empty = () => ({ v: 1, car: null, at: null, n: null, whole: false, base: false, seen: {} });
 
-function cleanLedger(x, now) {
+/** reports/bmw_faults.json as it is written: one that cleanLedger() takes for a new one is none. */
+const soundFile = (v) => cleanLedger(v).car !== null;
+function cleanLedger(x) {
     const L = empty();
-    if (!plain(x) || x.v !== 1 || typeof x.car !== 'string' || !CAR_RE.test(x.car) || !time(x.at, now) || !int(x.n) || !plain(x.seen)) return L;
+    if (!plain(x) || x.v !== 1 || typeof x.car !== 'string' || !CAR_RE.test(x.car) || !wrote(x.at) || !int(x.n) || !plain(x.seen)) return L;
     Object.assign(L, { car: x.car, at: x.at, n: x.n, whole: x.whole === true, base: x.base === true });
     Object.keys(x.seen).slice(0, SEEN_MAX).forEach((k) => {
         const e = x.seen[k];
-        if (!keyOk(k) || !plain(e) || !time(e.first, now) || !time(e.last, now) || !(e.gone === null || time(e.gone, now))) return;
+        if (!keyOk(k) || !plain(e) || !wrote(e.first) || !wrote(e.last) || !(e.gone === null || wrote(e.gone))) return;
         L.seen[k] = Object.assign({ first: e.first, last: e.last, gone: e.gone }, e.old === true ? { old: true } : {},
-            time(e.back, now) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {});
+            wrote(e.back) ? { back: e.back, backs: int(e.backs) && e.backs > 0 && e.backs < 10000 ? e.backs : 1 } : {});
     });
     return L;
+}
+
+/** A ledger more than a day ahead of what our clock says now was written by a wrong one: what it has of days to come is of now, and no entry of it goes. */
+function settle(L, now) {
+    if (L.at === null || L.at <= now + DAY) return L;
+    const put = (e) => ['first', 'last', 'gone', 'back'].reduce((a, k) => (int(a[k]) ? Object.assign(a, { [k]: Math.min(a[k], now) }) : a), Object.assign({}, e));
+    return Object.assign({}, L, { at: now, seen: Object.keys(L.seen).reduce((a, k) => Object.assign(a, { [k]: put(L.seen[k]) }), {}) });
 }
 
 /** The ledger after a reading (got: cleanList() | null) and the 30 days. Never changes what it is given. */
@@ -133,7 +144,8 @@ function merge(L0, got, now) {
     const touch = () => { if (!changed) { changed = true; L = Object.assign({}, L, { seen: Object.assign({}, L.seen) }); } };
     if (got && got.car !== L.car) { L = Object.assign(empty(), { car: got.car }); changed = true; }
     // the same time again is news only when the list came whole this time
-    if (got && (L.at === null || got.at > L.at || (got.at === L.at && got.whole && !L.whole))) {
+    // (one that was read by a clock ahead of ours is no newer one)
+    if (got && (L.at === null || L.at > now + AHEAD || got.at > L.at || (got.at === L.at && got.whole && !L.whole))) {
         touch();
         const here = new Set();
         got.list.forEach((e) => {
@@ -154,6 +166,18 @@ function merge(L0, got, now) {
     }
     return L;
 }
+
+/**
+ * What a ledger has no more, for the file of its year (older.js): entries that are gone for a month, or of another car (car: the hash of BMW's). -> [{ k, car?, first, last, gone, ... }]
+ * L0, L: { car?, seen }
+ */
+function left(L0, L) {
+    const other = L0.car !== undefined && L0.car !== L.car, own1 = (k) => !other && own(L.seen, k);
+    return Object.keys(L0.seen).filter((k) => !own1(k)).map((k) => Object.assign({ k }, typeof L0.car === 'string' && CAR_RE.test(L0.car) ? { car: L0.car } : {}, L0.seen[k]));
+}
+const olderOf = (rs, log) => ({ year: (e) => (e.gone === null ? e.last : e.gone), key: (e) => [e.k, e.car || '', e.first, e.gone].join(' '), tmp: rs.tmp, log });
+/** One of them, as the car's or BMW's ledger had it. */
+const leftSound = (e) => plain(e) && keyOk(e.k) && wrote(e.first) && wrote(e.last) && (e.gone === null || wrote(e.gone)) && (e.car === undefined || (typeof e.car === 'string' && CAR_RE.test(e.car)));
 
 /** What BMW said and what the car read, as one ledger. M: faults_car.js's memory, or null. */
 function join(L, M, now) {
@@ -257,7 +281,7 @@ function item(k, e, word, now, done, priv) {
     // the airbags, the brakes or the steering have a fault this very moment: not one that can wait, whatever is known of it
     if (e.now === true && !done && SAFETY.indexOf(unit) >= 0) m.care = 'soon';
     return Object.assign({ id: k, unit, unit_name: nameOf(unit), unit_short: u ? u.short : null, code }, m, {
-        first: e.first, back: e.back || null, backs: e.backs || 0, fresh: e.gone === null && !e.old && now - e.first < FRESH_MS,
+        first: e.first, back: e.back || null, backs: e.backs || 0, fresh: e.gone === null && !e.old && e.first <= now + AHEAD && now - e.first < FRESH_MS,
         wait: e.gone === null && !t && !(p && p.ru) && (!word || word.part === true), now: e.now, from: e.from, seen_car: e.seen_car
     });
 }
@@ -324,8 +348,8 @@ function make(o) {
         if (r.why ? r.why !== 'missing' : got === null) o.trouble('faults', r.why || 'refused');
         const f = await IO.readJsonEx(ledgerFile, MAX.ledger);
         if (f.why && f.why !== 'missing') o.trouble('faults_ledger', f.why);
-        const was = cleanLedger(f.value, now);
-        return { got, was, L: merge(was, got, now), off: r.why === 'missing', cannot: !!f.why && CANNOT.test(f.why) };
+        const was = settle(cleanLedger(f.value), now);
+        return { got, was, L: merge(was, got, now), off: r.why === 'missing', cannot: !!f.why && f.why !== 'missing' && f.why !== 'broken', broken: f.why !== 'missing' && was.at === null };
     }
 
     async function dictOf() {
@@ -379,10 +403,12 @@ function make(o) {
     async function step() {
         const now = cfg.now(), s = await look(now);
         if (s.cannot) return;                                              // it is there and cannot be read now: never written over
-        // BMW was disconnected a month ago: nothing of the car is kept
-        if (s.off && s.L.at !== null && now - s.L.at > GONE_MS) await IO.removeFile(rs.rep, 'bmw_faults.json');
-        else if (s.L !== s.was) {
+        // (BMW disconnected: nothing of this is shown, and it stays: whether it goes is his to say)
+        if (s.L !== s.was) {
+            const past = left(s.was, s.L);
+            if (past.length) await Older.put(rs.rep, 'bmw_faults', past, olderOf(rs, log));
             const count = (L) => Object.keys(L.seen).filter((k) => L.seen[k].gone === null).length;
+            if (s.broken) log.error('file_broken', { name: 'reports/' + (await IO.putAside(ledgerFile)) });
             await rs.write(ledgerFile, s.L);
             log.info('bmw_faults', { result: s.L.whole ? 'ok' : 'cut', n: count(s.L), left: Object.keys(s.L.seen).length - count(s.L) });
         }
@@ -407,7 +433,7 @@ function make(o) {
     return { view, entries, words, step };
 }
 
-module.exports = {
-    cleanList, cleanLedger, cleanWord, cleanSrc, cleanRu, odd, merge, join, why, answer, careOf, entriesOf, askOf, known, none, make, keyOk,
+module.exports = { soundFile, left, olderOf, leftSound,
+    cleanList, cleanLedger, settle, cleanWord, cleanSrc, cleanRu, odd, merge, join, why, answer, careOf, entriesOf, askOf, known, none, make, keyOk,
     WHY_RU, OTHER_RU, SERIES_RE, CODE_RE, LIST_MAX, ASK_MAX, SEEN_MAX, FRESH_MS, GONE_MS, MAX
 };

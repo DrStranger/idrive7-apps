@@ -31,6 +31,7 @@
  * Node 20+; only core modules.
  */
 const F = require('./format');
+const Shape = require('./shape');
 
 const FLOOR_MS = Date.UTC(2015, 0, 1);
 const MAX_ROWS = 4 * 3600 * 25;              // 4 h at 25 Hz (the receiver's container has 256 MB: 4 h read is ~70 MB)
@@ -55,41 +56,23 @@ const F64 = ['utc', 'lat', 'lon'];
 const F32 = ['alt', 'kmh', 'hdg', 'gx', 'gy', 'gz', 'rx', 'ry', 'rz', 'sats', 'lap'];
 
 /**
- * The samples as they are read: in blocks of BLOCK, joined into one typed array per field at trim(), one field at a
- * time (a growing array that doubles would hold up to three times the samples at once: 3 h at 25 Hz is 18 MB).
+ * The samples as they are read, each field in an array of the most that is read: the system gives its memory only as it is filled. (Blocks that were joined at the
+ * end stood beside their copy: 50 MB for 4 h at 25 Hz, twice what the samples are.)
  */
-const BLOCK = 32768;
 class Samples {
     constructor() {
         this.n = 0;
-        this.blocks = [];
-        this.cur = null;
-        this.k = BLOCK;
+        F64.forEach((f) => { this[f] = new Float64Array(MAX_ROWS); });
+        F32.forEach((f) => { this[f] = new Float32Array(MAX_ROWS); });
     }
     /** Appends a sample (o: { utc, lat, ... }, missing keys NaN). */
     push(o) {
-        if (this.k === BLOCK) {
-            const b = {};
-            F64.forEach((f) => { b[f] = new Float64Array(BLOCK).fill(NaN); });
-            F32.forEach((f) => { b[f] = new Float32Array(BLOCK).fill(NaN); });
-            this.blocks.push(b);
-            this.cur = b;
-            this.k = 0;
-        }
-        const b = this.cur, i = this.k++;
-        this.n++;
-        for (const f of F64) if (o[f] !== undefined) b[f][i] = o[f];
-        for (const f of F32) if (o[f] !== undefined) b[f][i] = o[f];
+        const i = this.n++;
+        for (const f of F64) this[f][i] = o[f] === undefined ? NaN : o[f];
+        for (const f of F32) this[f][i] = o[f] === undefined ? NaN : o[f];
     }
     trim() {
-        const n = this.n;
-        F64.concat(F32).forEach((f) => {
-            const a = F64.indexOf(f) >= 0 ? new Float64Array(n) : new Float32Array(n);
-            let off = 0;
-            this.blocks.forEach((b) => { const take = Math.min(BLOCK, n - off); a.set(take === BLOCK ? b[f] : b[f].subarray(0, take), off); off += take; b[f] = null; });
-            this[f] = a;
-        });
-        this.blocks = []; this.cur = null;
+        F64.concat(F32).forEach((f) => { this[f] = this[f].subarray(0, this.n); });
         return this;
     }
 }
@@ -453,6 +436,17 @@ function summary(rb) {
     };
 }
 
+/* ---------------- is this a file of ours? (keep_fit.js) ---------------- */
+
+const CELLS = Shape.list(Shape.opt(Shape.num), 24 * 3600 + 1), CUT = Shape.opt(Shape.num), SAID = Shape.list(Shape.str(64), 200);
+const INFO = Shape.obj({ id: Shape.str(40), name: Shape.str(1000), t0: Shape.time, t1: Shape.time }, { car: Shape.str(32), kind: Shape.str(16), sha256: Shape.str(64, /^[0-9a-f]{64}$/), bytes: Shape.whole(0, 1e12), uploaded: Shape.time, n: Shape.whole(0, 1e9), hz: CUT, fields: Shape.or(SAID, Shape.isObj), warnings: SAID });
+const SUMMARY = Shape.obj({}, {
+    series: Shape.obj({ b0: Shape.num, c: Shape.dict(Shape.obj({ lo: CELLS, hi: CELLS }), 16) }), track: Shape.list(Shape.point(5), 4001), stats: Shape.dict(CUT, 32)
+});
+/** racebox/<car>/<id>/info.json and summary.json as racebox_web.js writes them. (A file of RaceBox may tell parts of a millisecond, and they are kept) */
+const infoSound = (v, car, id) => Shape.isObj(v) && v.v === 1 && v.id === id && (v.car === undefined || v.car === car) && INFO(v);
+const summarySound = (v) => Shape.isObj(v) && v.v === 1 && SUMMARY(v);
+
 /* ---------------- writers ---------------- */
 
 /** A number with d decimals ('' when unknown; "-0" written "0"). rec_format's numCell stops at 6 decimals: a position needs 7. */
@@ -554,4 +548,5 @@ function vboWriter(rb, keys, opts) {
     };
 }
 
-module.exports = { parse, summary, csvWriter, openlapWriter, vboWriter, toName, colName, isoMs, mapHeader, guessUnit, haversine, Samples, WARN_RU, MAX_ROWS };
+module.exports = {
+    infoSound, summarySound, parse, summary, csvWriter, openlapWriter, vboWriter, toName, colName, isoMs, mapHeader, guessUnit, haversine, Samples, WARN_RU, MAX_ROWS };

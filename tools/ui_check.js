@@ -46,6 +46,8 @@
  *      «Подключить BMW», the press as the container reads it (control.json), the page told to read itself again, the code.
  *      The new page's block is not run: its source has the old page's labels and buttons word for word, posts the three
  *      forms only, and «Состояние» places it and reads itself again as the answer says.
+ *  14. No text that a person reads names a path, a setting or a command (0.50.0, lib/help.js): the part of README that does, and that part is there.
+ *  15. Camera marks that cannot be read are not shown as none; each says whose it is; «Отклонить все» asks (0.50.0).
  */
 const fs = require('fs');
 const os = require('os');
@@ -170,7 +172,7 @@ const NO_BUTTON = { connect: false, disconnect: false, refresh: false };
 // `bmw` while the BMW container has never written its status
 const BMW_NONE = {
     state: 'none', first: false, busy: false,
-    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'На сервере: docker compose ps cardata; docker compose logs cardata. Если папок нет: mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys' },
+    note: { tone: 'info', title: 'Модуль BMW ещё не отвечал', text: 'После первого запуска подождите минуту. Как исправить: README, раздел «Часть сервера не отвечает».' },
     code: null, can: NO_BUTTON, faults: null, car: null, foot: []
 };
 // ... when it says «ready»: nobody has connected BMW yet
@@ -197,9 +199,9 @@ const BMW_MSG = {
     bmw_limit: 'Запросы к BMW на сегодня кончились. Сервер спросит сам, когда BMW снова ответит.',
     bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.',
     bmw_no: 'Сейчас так нельзя: обновите страницу.',
-    bmw_noid: 'Сначала впишите RECV_BMW_CLIENT_ID в файл .env на сервере (README, раздел «Данные BMW»).',
-    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. На сервере: docker compose ps cardata',
-    bmw_nodir: 'Нет доступа к папке data/cardata на сервере. На сервере: mkdir -p data/cardata/in && sudo chown -R 1000:1000 data'
+    bmw_noid: 'Сначала впишите Client ID в настройки сервера: README, раздел «Данные BMW».',
+    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. Как исправить: README, раздел «Часть сервера не отвечает».',
+    bmw_nodir: 'У сервера нет доступа к папке с данными BMW. Как исправить: README, раздел «Нет доступа к файлам».'
 };
 /** The container's status.json as it writes one while nobody is connected (server/CARDATA.md «The files»); over: what differs. */
 const bmwStatus = (over) => Object.assign({
@@ -249,7 +251,7 @@ async function checkTiles() {
     const dir = tmpDir();
     const logFrom = LOGS.length;
     // with a build: the public files (publicFile) are on, and a tile must still not be one of them
-    const srv = await R.start({ env: RC.envFor(dir, { RECV_DOMAIN: 'rec.test.example', RECV_TILES_CONTACT: 'ops@example.invalid', RECV_WEB_DIR: fakeDist() }), over: { tilesUrl: url, tilesMaxBytes: 12000, scrypt: RC.SCRYPT_FAST }, sink: (line) => LOGS.push(line) });
+    const srv = await R.start({ env: RC.envFor(dir, { RECV_DOMAIN: 'rec.test.example', RECV_TILES_CONTACT: 'ops@example.invalid', RECV_WEB_DIR: fakeDist() }), over: { tilesUrl: url, tilesMaxBytes: 120000, scrypt: RC.SCRYPT_FAST }, sink: (line) => LOGS.push(line) });
     try {
         let r = await noAuth(srv, '/ui/tiles/1/0/0.png');
         ok(r.status === 303 && /^\/login\?next=/.test(String(r.headers.location)) && stub.seen.length === 0, '11 a tile without a session: 303 to the login page, the provider not asked (the tile proxy is behind the session)', r.status);
@@ -283,12 +285,12 @@ async function checkTiles() {
         const last = stub.seen[stub.seen.length - 1];
         ok(r.status === 200 && r.buf.length === stub.png.length && last.url === '/12/100/555.png' && last.inm === '"t-12-100-555"' && JSON.parse(fs.readFileSync(meta, 'utf8')).exp > Date.now() + 3600000,
             '11 ... expired: asked with If-None-Match, 304, the cached tile given and its time renewed', JSON.stringify(last));
-        // the cap: 12 000 bytes; each tile is 1 KiB and its .json: past the cap the oldest go to 80 %
+        // the cap: 120 000 bytes; each tile is 1 KiB and its .json, 8 KiB of the disk: past the cap the oldest go to 80 %
         for (let i = 0; i < 20; i++) await get(srv, '/ui/tiles/15/' + (1000 + i) + '/2000.png');
         await new Promise((res) => setTimeout(res, 200));
-        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(path.relative(dir, f))).reduce((a, f) => a + fs.statSync(f).size, 0);
-        ok(bytes <= 12000 && bytes > 4000 && fs.existsSync(path.join(dir, 'tiles', '15', '1019', '2000.png')) && !fs.existsSync(path.join(dir, 'tiles', '15', '1000', '2000.png')),
-            '11 the cache never past its cap (12 000 bytes here): the least recently used went, the newest stayed', bytes);
+        const bytes = tileFiles(path.join(dir, 'tiles')).filter((f) => !/[\\/]tmp[\\/]/.test(path.relative(dir, f))).reduce((a, f) => a + Math.ceil(fs.statSync(f).size / 4096) * 4096, 0);
+        ok(bytes <= 120000 && bytes > 40000 && fs.existsSync(path.join(dir, 'tiles', '15', '1019', '2000.png')) && !fs.existsSync(path.join(dir, 'tiles', '15', '1000', '2000.png')),
+            '11 the cache never past its cap (120 000 bytes of the disk here): the least recently used went, the newest stayed', bytes);
         // a 429: no more asking for an hour, the cache still answers
         r = await get(srv, '/ui/tiles/14/777/1.png');
         const n429 = stub.seen.length;
@@ -318,6 +320,23 @@ async function checkTiles() {
         ok(err && err.code === 'config' && re.test(err.message), '11 refused: ' + JSON.stringify(env), err && err.message);
     }
     stub.srv.close();
+    // a provider that drips: never silent, never done. The two places are given back when the whole time is over
+    const drip = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'image/png' });
+        if (/\/9\.png$/.test(req.url)) { res.end(Buffer.alloc(100, 1)); return; }
+        const t = setInterval(() => res.write('x'), 50);
+        res.on('close', () => clearInterval(t));
+    });
+    await new Promise((res) => drip.listen(0, '127.0.0.1', res));
+    const T = require('../server/lib/tiles');
+    const tl = new T.Tiles({ dir: path.join(tmpDir(), 'tiles'), url: 'http://127.0.0.1:' + drip.address().port + '/{z}/{x}/{y}.png', ua: 'x', maxBytes: 1e6, log: { info() {}, warn() {}, error() {} }, totalMs: 600 });
+    await tl.start();
+    const t0 = Date.now();
+    const got = await Promise.race([Promise.all([tl.get(5, 1, 1), tl.get(5, 2, 2), tl.get(5, 3, 9)]), new Promise((res) => setTimeout(() => res(null), 10000))]);
+    ok(got && got.map((x) => x.status).join() === '502,502,200', '11 two tiles that drip for ever: 502 when their whole time is over, the third gets its place', JSON.stringify(got && got.map((x) => x.status)) + ' ' + (Date.now() - t0) + ' ms');
+    ok(tl.used === 8192 && (await tl.list()).reduce((a, x) => a + x.bytes, 0) === 8192, '11 a tile of 100 bytes and its .json are two blocks of the disk, 8 KB, to the cache\'s bound', String(tl.used));
+    drip.closeAllConnections();
+    drip.close();
 }
 
 /* ---------------- 12. the login page and the page's tokens (Receiver 0.34.0) ---------------- */
@@ -419,6 +438,56 @@ async function checkLogin() {
     } finally {
         await srv2.close();
     }
+}
+
+/**
+ * What a person reads (pages, messages, the bot): no path on the disk, no name of a setting, no command. Those stand in server/README.md, and a text names its part.
+ * Looked at in the sources: every text with Russian words in it that is no comment and no line of the log.
+ */
+function checkTexts() {
+    const files = [], go = (d, re) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => { if (e.isDirectory()) { if (!/node_modules|dist|dev/.test(e.name)) go(path.join(d, e.name), re); } else if (re.test(e.name)) files.push(path.join(d, e.name)); });
+    for (const d of ['lib', 'tg', 'cams', 'cardata']) go(path.join(ROOT, 'server', d), /\.js$/);
+    go(path.join(ROOT, 'server', 'web', 'src'), /\.tsx?$/);
+    const bad = [], parts = new Set(), TELL = /RECV_[A-Z]|\.env\b(?!\))|docker|\bsudo\b|chown|chmod|mkdir|npm |bmw-keys|\bdata\/|\.json\b|\.bad\b|сегмент/;
+    // (passwd.js is a command itself, and speaks to somebody at the server's console)
+    files.filter((f) => !/passwd\.js$/.test(f)).concat(path.join(ROOT, 'server', 'receiver.js')).forEach((f) => {
+        const src = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).split('\n');
+        src.forEach((line, i) => {
+            const text = line.replace(/(^|[\s;{}(,])\/\/.*$/, '');
+            (text.match(/README[^«]{0,14}«([^»]+)»/g) || []).forEach((x) => { if (!/' \+/.test(x)) parts.add(/«([^»]+)»/.exec(x)[1]); });
+            if (/log\.(warn|error|info)\(|^const CMD = /.test(text)) return;
+            (text.match(/'(?:[^'\\]|\\.)*'|"[^"]*"|>[^<>{}]*[А-Яа-яЁё][^<>{}]*|^\s*[А-ЯЁа-яё][^'"]*$/g) || []).forEach((x) => { if (/[А-Яа-яЁё]{4}/.test(x) && TELL.test(x) && !/с сегментами, как в/.test(x)) bad.push(path.relative(ROOT, f) + ':' + (i + 1) + ' ' + x.slice(0, 90)); });
+        });
+    });
+    ok(files.length > 100 && !bad.length, '14 no text that a person reads names a path, a setting or a command', bad.slice(0, 8).join(' | '));
+    const H = require(path.join(ROOT, 'server', 'lib', 'help.js')), md = fs.readFileSync(path.join(ROOT, 'server', 'README.md'), 'utf8'), has = (x) => new RegExp('(^#{2,3} |\\*\\*)' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'm').test(md);
+    Object.keys(H.PARTS).forEach((k) => parts.add(H.PARTS[k]));
+    const no = Array.from(parts).filter((x) => !has(x));
+    ok(parts.size > 12 && !no.length, '14 every part of README that a text names is there (' + parts.size + ')', no.join(', '));
+}
+
+/** Camera marks and own cameras that cannot be read now are said to be so, on both pages, and not shown as none; when they are there, each says whose it is. */
+async function checkMarks() {
+    const dir = tmpDir(), inn = path.join(dir, 'cams', 'in'), file = (n) => path.join(inn, n);
+    fs.mkdirSync(inn, { recursive: true });
+    fs.mkdirSync(file('marks.json'));                  // (what no read can give, for root too)
+    fs.mkdirSync(file('manual.json'));
+    let srv = await start(dir);
+    let j = (await get(srv, '/ui/api/cams')).json, t = (await get(srv, '/cams?old=1')).text;
+    ok(j && j.marksTotal === null && j.manualTotal === null, '15 marks and own cameras that cannot be read: their number is not known, not 0', j && [j.marksTotal, j.manualTotal]);
+    ok(/Отметки сейчас не прочитать, они не пропали/.test(t) && /Свои записи сейчас не прочитать, они не пропали/.test(t) && !/Отметок нет/.test(t) && !/Своих записей нет/.test(t), '15 ... and the old page says so, not «Отметок нет»');
+    const tsx = fs.readFileSync(path.join(ROOT, 'server/web/src/pages/cams.tsx'), 'utf8');
+    ok(/marksTotal === null/.test(tsx) && /manualTotal === null/.test(tsx) && /Вернуть их к решению будет нельзя/.test(tsx), '15 ... the new page too; its «Отклонить все» asks first and says how many');
+    await srv.close();
+    fs.rmdirSync(file('marks.json'));
+    const mark = (id, car) => ({ id, car, t: Date.now() - 3600000, lat: 10.1, lon: 10.2, hdg: 90, kmh: 50, kind: 'camera', recv: Date.now() - 3600000, state: 'pending' });
+    fs.writeFileSync(file('marks.json'), JSON.stringify({ v: 1, marks: [mark('mark-0001', 'car-ui0001'), mark('mark-0002', 'car-ui0001'), mark('mark-0003', 'car-ui0002')] }));
+    srv = await start(dir);
+    j = (await get(srv, '/ui/api/cams')).json;
+    t = (await get(srv, '/cams?old=1')).text;
+    ok(j.marksTotal === 3 && j.marks.every((m) => /^car-ui000[12]$/.test(m.car)) && /car-ui0002/.test(t), '15 each mark says whose car it is from', [j.marksTotal, j.marks.map((m) => m.car)]);
+    ok(/Отклонить все от car-ui0001/.test(t) && /Вернуть их к решению будет нельзя/.test(t), '15 the old page\'s «Отклонить все» asks as well');
+    await srv.close();
 }
 
 async function main() {
@@ -530,7 +599,7 @@ async function main() {
         r = await get(srv, '/car?old=1');
         ok(isOld(r) && /<h1>Состояние<\/h1>/.test(r.text) && /<h2>Шины<\/h2>/.test(r.text) && /<h2>Топливо<\/h2>/.test(r.text) && r.text.indexOf('<script') < 0 && /<a href="\/car">Состояние<\/a>/.test(r.text), '6 /car?old=1: the plain page of the same facts, with its entry in the header', r.status + ' ' + r.text.slice(r.text.indexOf('<main>'), r.text.indexOf('<main>') + 300));
         const iFuel = r.text.indexOf('<h2>Топливо</h2>'), iBmw = r.text.indexOf('По данным BMW'), iNote = r.text.indexOf('Модуль BMW ещё не отвечал');
-        ok(isOld(r) && iFuel > 0 && iBmw > iFuel && iNote > iBmw && r.text.indexOf('На сервере: docker compose ps cardata; docker compose logs cardata', iNote) > iNote && r.text.indexOf('<script') < 0,
+        ok(isOld(r) && iFuel > 0 && iBmw > iFuel && iNote > iBmw && r.text.indexOf('Как исправить: README, раздел «Часть сервера не отвечает».', iNote) > iNote && r.text.indexOf('<script') < 0,
             '13 /car?old=1 while the BMW container never answered: «По данным BMW» is on it, under the tyres and the fuel, with «Модуль BMW ещё не отвечал» and what to do; still no script', r.text.slice(iFuel > 0 ? iFuel : 0).slice(-500));
         ok(r.text.indexOf('action="/bmw/') < 0 && r.text.indexOf('http-equiv="refresh"') < 0, '13 ... no button of the block there, and the page does not reload itself', (/<form[^>]*bmw[^>]*>|<meta http-equiv[^>]*>/.exec(r.text) || [''])[0]);
         r = await get(srv, '/ui/api/trip?car=' + CAR + '&trip=' + T1);
@@ -674,8 +743,8 @@ async function main() {
         const lostF = ['faultsNote', 'faultsGone', 'faultsAway', 'faultsNo', 'faultsWait', 'faultsBusy', 'faultsBmw', 'faultsCar', 'faultsOld', 'faultsNow', 'faultsWas', 'faultsOnly', 'faultsSeen', 'faultsClear', 'faultsNone', 'faultsPart', 'faultsPartToo', 'faultsHeard', 'faultsNowNote', 'faultsClaude'].filter((k) => srcFaults.indexOf(LB[k]) < 0);
         ok(!lostF.length && srcCar.indexOf(LB.faultsOwn) > 0 && !/dangerouslySetInnerHTML|innerHTML|method: 'POST'|postForm|act\(/.test(srcFaults), '13 the list of the saved faults says what the old page says, word for word, and has no button that sends anything', lostF.join(' | '));
         ok(/\{data\.bmw\?\.first && <BmwBlock b=\{data\.bmw\} busy=\{busy\} act=\{act\} \/>\}\s*\{data\.car && data\.counting > 0 \?/.test(srcCar) && /\{data\.service\?\.oil && <Oil oil=\{data\.service\.oil\} car=\{data\.car\} \/>\}\s*(?:\{\/\*[^*]*\*\/\}\s*)?\{data\.faults && \(\s*<Section title="Память ошибок">\s*<FaultList d=\{data\.faults\} \/>\s*<\/Section>\s*\)\}\s*\{data\.bmw && !data\.bmw\.first && <BmwBlock /.test(srcCar) &&
-            /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
-        '13 «Состояние» puts the block first when bmw.first, else after the oil and the car\'s own list; reads itself again every 2 s while bmw.busy, every 60 s while connected; the five codes of a press that went through are good news');
+            /data\?\.bmw\?\.busy/.test(srcCar) && /onWay \? 2000 : data\?\.bmw\?\.state === 'on' \? 60000 : undefined/.test(srcCar) && /const DONE = \['undo', 'bmw_connect', 'bmw_disconnect', 'bmw_forget', 'bmw_cancel', 'bmw_refresh', 'bmw_fresh'\];/.test(srcCar),
+        '13 «Состояние» puts the block first when bmw.first, else after the oil and the car\'s own list; reads itself again every 2 s while bmw.busy, every 60 s while connected; the six codes of a press that went through are good news');
 
         /* 6. the old pages */
         r = await get(srv, '/?old=1');
@@ -767,7 +836,7 @@ async function main() {
             r = await get(srv2, '/cams');
             ok(isOld(r), '6 ... /cams the old page', r.status);
             r = await get(srv2, '/ui/');
-            ok(r.status === 503 && /Новый вид не собран/.test(r.text) && /npm run build/.test(r.text), '6 ... /ui/ 503 says how to build it', r.status);
+            ok(r.status === 503 && /Новый вид не собран/.test(r.text) && /README, раздел «Часть сервера не отвечает»/.test(r.text), '6 ... /ui/ 503 says where to read how to build it', r.status);
             r = await get(srv2, '/ui/api/trips');
             ok(r.status === 200 && r.json && Array.isArray(r.json.trips), '6 ... the data still answers', r.status);
         } finally {
@@ -778,6 +847,10 @@ async function main() {
 
     /* 11. the map's tiles, against a stub provider */
     await checkTiles();
+
+    /* 14. the texts */
+    checkTexts();
+    await checkMarks();
 
     /* 12. the login page and the page's tokens */
     await checkLogin();

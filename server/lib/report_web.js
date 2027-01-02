@@ -2,9 +2,9 @@
 /**
  * report_web.js - the receiver's module of trip reports (server/REPORTS.md; loaded by receiver.js MODULE_FILES):
  *
- *   - the sweep: a timer (first after cfg.reportFirstMs = 2 min, then every cfg.reportSweepMs = 1 min) finds the
+ *   - the sweep: a timer (first after cfg.reportFirstMs = 2 min, then every cfg.reportSweepMs = 1 min, at once while trips are left) finds the
  *     finished trips (the last segment came and no seq is missing, or nothing came for RECV_REPORT_WAIT_H hours) whose
- *     report is missing or out of date, and computes at most cfg.reportBatch (3) of them, one at a time, streaming
+ *     report is missing or out of date, and computes as many as fit into cfg.reportWorkMs (20 s), one at a time, streaming
  *     segment by segment (report_calc.js). Reports whose calculation found other runs (below RUNS_CALC) go first,
  *     oldest first (sweep); then the trips that ended within a day (their message is waiting), then the older ones,
  *     each oldest first; a report of calculation 2 to 5 (its runs are the same) waits with these by its trip's end. A trip
@@ -16,6 +16,8 @@
  *   - «Сменил колёса» (wheelsAction, reports/<car>/wheels.json): from a place in the history on the tyres' habits begin anew;
  *     the reports after it are corrected quietly. The sweep's work and this button go through one queue (serial): both write
  *     the index and the reports.
+ *   - copies (store.js «Copies», setAside): a trip that another app of the car recorded longer has no report, no row in the history, no place in
+ *     the records and the summaries. What was told of it already stays in index.json `copies`, so nothing is told twice of one drive.
  *   - per report: reports/<car>/... (report_store.js); the Telegram message into tg/queue/ once per trip (when the
  *     bridge is on and a chat is bound, the trip is long enough and not older than a day); tg/in/answers.json.
  *   - the summary of a week and of a month (summaries; car_sum.js): once each, the morning after or when its trips are all there.
@@ -54,6 +56,7 @@ const C = require('./report_calc');
 const X = require('./report_text');
 const P = require('./report_pages');
 const Health = require('./car_health');
+const F = require('./format');
 const Price = require('./fuel_price');
 const Sum = require('./car_sum');
 const Pay = require('./report_price');
@@ -70,13 +73,13 @@ const LOG_FIELDS = ['complete', 'runs', 'warn_n', 'queued', 'silent', 'left', 'r
 const REFUSED = Log.allow(LOG_FIELDS);
 
 const DAY = 86400000, HOUR = 3600000;
+const LATE_MS = 600000;               // a trip that came whole longer ago than this and has no report is one of many that wait (leftOf)
 const FUEL_DAYS = 14;                // a refuel is told of up to this old (the car sends its trips up to days late)
 const FUEL_NOTES = 12;               // notes of refuels a trip at most (it has 9 refuels at most): then it is told no more, whatever its data say
 const CODE_MS = 10 * 60000;
 const MIN_KM = 0.5, MIN_DRIVE_MS = 60000;
 const RETRY_MS = HOUR;               // a report that failed is tried again after this (or when its trip changes)
-const RUNS_INDEX = 10;               // runs of each kind kept in index.json per trip (the fastest 'ok' ones) ...
-const RUNS_INDEX_LAST = 5;           // ... and the latest
+const { RUNS_INDEX, RUNS_INDEX_LAST } = require('./report_shape');         // runs of each kind kept in index.json per trip (the fastest 'ok' ones), and the latest
 const PAGE_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf' };
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 
@@ -156,9 +159,10 @@ async function make(ctx) {
     const waitH = Config.int(env, 'RECV_REPORT_WAIT_H', 6, 1, 72);
     const firstMs = isNum(cfg.reportFirstMs) ? cfg.reportFirstMs : 120000;
     const sweepMs = isNum(cfg.reportSweepMs) ? cfg.reportSweepMs : 60000;
-    const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : 3;
+    // a sweep takes as many trips as fit into its time, with a pause after each for the pages and the car; while more are left the next one follows at once
+    const batch = isNum(cfg.reportBatch) ? cfg.reportBatch : Infinity, workMs = isNum(cfg.reportWorkMs) ? cfg.reportWorkMs : 20000, REST_MS = 200;
     const priceMs = isNum(cfg.reportPriceMs) ? cfg.reportPriceMs : 3000;
-    const rs = new RepStore(cfg.data, cfg.now);
+    const rs = new RepStore(cfg.data, cfg.now, log);
     const text = X.make({ tz: cfg.tz, domain: cfg.domain });
     const sum = Sum.make(cfg.tz), sums = cfg.tgSummary === 'off' ? [] : cfg.tgSummary.split(',');
     const failed = new Map();               // 'car/trip' -> { basis, at, n } of a report that failed, n times in a row
@@ -187,6 +191,11 @@ async function make(ctx) {
         return p;
     }
 
+    /** The trips that count: every one but the copies. */
+    // (F.isTrip: a trip with the name of one of the car's own files, from before they were refused, has no report: it would lie on that file)
+    const counted = () => store.list().filter((v) => !v.copy && F.isTrip(v.trip));
+    /** When a trip was, for what is the last one. One whose time is ahead of the clock (the car's was wrong) is not: it would be the last for good. */
+    const whenOf = (e) => { const s = (e && e.sort) || 0; return s > cfg.now() + DAY ? 0 : s; };
     const manyCars = () => new Set(store.list().map((v) => v.car)).size > 1;
 
     /* ---------------- Telegram: the queue and the answers ---------------- */
@@ -208,7 +217,7 @@ async function make(ctx) {
     async function newestCar() {
         let car = null, at = -Infinity;
         for (const c of await rs.cars()) {
-            const ix = await rs.index(c), last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, ix.trips[id].sort || 0), 0);
+            const ix = await rs.index(c), last = Object.keys(ix.trips).reduce((a, id) => Math.max(a, whenOf(ix.trips[id])), 0);
             if (last > at) { at = last; car = c; }
         }
         return car;
@@ -228,11 +237,11 @@ async function make(ctx) {
     let ups = null, table = null;
     const papers = Papers.make({
         cfg, log, rs, text, pay, multi: manyCars, sent: sentList, newestCar, ready: () => dirs.rep && dirs.tg,
-        unsettled: async (car) => unsettled(car, await rs.index(car), store.list().filter((v) => v.car === car)),
-        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x),
+        unsettled: async (car) => unsettled(car, await rs.index(car), counted().filter((v) => v.car === car)),
+        handed: (jobs) => ups.handed(jobs), old: () => ups.old(), roots: () => ups.roots(), forget: (x) => ups.forget(x), dropUp: (id) => ups.dropUp(id),
         table: (before, after) => table.line(before, after), oil: (car) => table.oil(car), intervals: (car, x) => table.intervals(car, x)
     });
-    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
+    ups = Ups.make({ cfg, log, rs, store, text, ready: () => dirs.rep && dirs.tg, serial, jobs: () => papers.jobs(), settled: (j) => papers.settled(j), gone: () => papers.goneNow(), paperAt: (id) => papers.paperAt(id), tell: () => papers.tell(), recent: () => papers.recent(), terms: { told: () => spoken.told(), take: (id, at, x) => spoken.take(id, at, x) } });
     // the car between the trips, by BMW CarData: the helper's files as «Состояние» shows them, its buttons, the two warnings
     const dtc = Dtc.make({ dir: Dtc.dirOf(env, cfg.data), log, now: cfg.now });
     const carFaults = CarFaults.make({ cfg, log, rs, ctx, texts: (keys, typeOf) => bmw.words(keys, typeOf), pack: CarFaults.packOn(env) ? dtc : null });
@@ -304,6 +313,8 @@ async function make(ctx) {
             rest.forEach((r) => { const t = time(r); if (!take(left.findIndex((n) => Health.sameFuel(n, r, t)))) open.push({ trip, e, r, t, v }); });
             left.forEach((n) => moved.push(n));
         });
+        // what was told of a trip that is a copy now is told of the one that counts
+        Object.values(ix.copies || {}).forEach((c) => (c.tg_fuel || []).forEach((n) => { if (!n.gone && !expired.has(n.id || n.of)) moved.push(n); }));
         moved.sort((a, b) => (a.odo || 0) - (b.odo || 0));                       // as the refuels, so that each finds its own
         const early = unsettled(car, ix, list);
         const note = async (x, id, why) => {
@@ -402,7 +413,7 @@ async function make(ctx) {
             const ix = await rs.index(car);
             Object.keys(ix.trips).forEach((trip) => {
                 const e = ix.trips[trip];
-                if (!latest || (e.sort || 0) > latest.sort) latest = { car, trip, sort: e.sort || 0 };
+                if (!latest || whenOf(e) > latest.sort) latest = { car, trip, sort: whenOf(e) };
             });
         }
         const lastRep = latest ? await rs.readReport(latest.car, latest.trip) : null;
@@ -423,6 +434,21 @@ async function make(ctx) {
             const e = ix.trips[id], key = car + '/' + id, f = failed.get(key);
             return !(e.basis && e.basis.calc >= HEALTH_CALC) && store.index.has(key) && !(f && f.n > times);
         });
+    }
+
+    /**
+     * How many trips the car's numbers still wait for (car: null, all cars'): those of waiting(), and those that came whole a while ago and have no report
+     * at all (from an archive; one that has just ended is not «old»). The pages say it: records, fuel and mileage are not whole until then.
+     */
+    async function leftOf(car) {
+        const cars = car === null ? await rs.cars() : [car], now = cfg.now();
+        let n = 0;
+        for (const c of cars) n += waiting(await rs.index(c), c, 0).length;
+        for (const v of counted()) {
+            if ((car !== null && v.car !== car) || !(now - v.received_last > LATE_MS) || failed.has(v.car + '/' + v.trip)) continue;
+            if (!(await rs.index(v.car)).trips[v.trip] && readiness(v, now, waitH)) n++;
+        }
+        return n;
     }
 
     /**
@@ -539,10 +565,38 @@ async function make(ctx) {
     /** Every trip of the car, by id: its place in the history (sort), those deleted from the server too. */
     async function sortsOf(car, rows) {
         const out = new Map(), ix = await rs.index(car);
-        store.list().forEach((v) => { if (v.car === car) out.set(v.trip, v.sortKey); });
+        counted().forEach((v) => { if (v.car === car) out.set(v.trip, v.sortKey); });
         Object.keys(ix.trips).forEach((id) => { if (isNum(ix.trips[id].sort)) out.set(id, ix.trips[id].sort); });
         rows.forEach((h) => out.set(h.trip, h.sort));
         return out;
+    }
+
+    /* ---------------- copies ---------------- */
+
+    /**
+     * A trip that is a copy now, but had its report while it was alone: out of the history, the records and the sums. What was told of it stays
+     * in index.json copies (basis, queued, tg_*). The trips next to it are computed again, quietly, as after a deleted one (keep_job.js wipeTrip):
+     * that makes the records, the state and what the history says anew. The index goes last: after a crash all of it is done again.
+     */
+    async function setAside(car, trip) {
+        const ix = await rs.index(car), e = ix.trips[trip];
+        if (!e) return;
+        const rows = (await rs.health(car)).rows, tyres = await rs.tyres(car);
+        if (rows.some((h) => h.trip === trip)) await rs.saveHealth(car, rows.filter((h) => h.trip !== trip));
+        await rs.dropOlder(car, trip);
+        if (tyres.some((h) => h.trip === trip)) await rs.saveTyres(car, tyres.filter((h) => h.trip !== trip));
+        const trips = Object.assign({}, ix.trips), sort = (id) => trips[id].sort || 0;
+        delete trips[trip];
+        const left = Object.keys(trips).filter((id) => trips[id].basis && store.index.has(car + '/' + id)).sort((a, b) => sort(a) - sort(b));
+        const near = left.filter((id) => sort(id) <= (e.sort || 0)).pop() || left[0];
+        new Set(left.length ? [near, left[left.length - 1]] : []).forEach((id) => { trips[id] = Object.assign({}, trips[id], { basis: Object.assign({}, trips[id].basis, { calc: 0 }) }); });
+        await rs.saveRecords(car, recordsOf(car, { trips }, cfg.now()));
+        ix.copies = Object.assign({}, ix.copies, { [trip]: { basis: e.basis, queued: e.queued, tg_skip: e.tg_skip, tg_tyres: e.tg_tyres, tg_fuel: e.tg_fuel, tg_before: e.tg_before || saidBefore(e) || undefined } });
+        ix.trips = trips;
+        await rs.saveIndex(car);
+        await rs.dropReport(car, trip);
+        answersDone = false;
+        log.info('report', { car, trip, result: 'copy' });
     }
 
     /* ---------------- one report ---------------- */
@@ -551,7 +605,7 @@ async function make(ctx) {
     async function compute(car, trip) {
         const t0 = Date.now();
         const t = await store.getTrip(car, trip);
-        if (!t || !t.segs.length) return null;
+        if (!t || !t.segs.length || store.copyOf(car, trip)) return null;
         const v = T.tripView(t);
         const now = cfg.now();
         const complete = readiness(v, now, waitH);
@@ -563,7 +617,10 @@ async function make(ctx) {
         // a segment whose meta.runs was refused (rec_format's meta/runs warning): its rows were searched instead
         if (res.runs_bad.length) log.warn('report_runs', { car, trip, seq: res.runs_bad[0], n: res.runs_bad.length, why: 'meta_runs' });
         const ix = await rs.index(car);
-        const prev = ix.trips[trip] || null;
+        // a trip that was a copy and is counted again (the longer one was deleted): what was told of it still is
+        const prev = ix.trips[trip] || (ix.copies || {})[trip] || null;
+        // the same drive was told of already, by a copy of this trip
+        const told = prev ? null : Object.keys(ix.copies || {}).filter((id) => store.copyOf(car, id) === trip).map((id) => ix.copies[id]).find((c) => c.queued) || null;
         const sort = v.sortKey;
         const marks = (await rs.wheels(car)).marks;
         // tyres: this trip in the history (by time), then the rules
@@ -577,7 +634,7 @@ async function make(ctx) {
             if (kept.why !== 'missing') await rs.setHealthAside(car);
         }
         const rows = Health.put(kept.rows, Health.rowOf(trip, sort, v.start, v.end, res.health));
-        await rs.saveHealth(car, Health.cut(rows));
+        await rs.growHealth(car, rows, trip);
         const said = Health.walk(rows, undefined, marks).facts, known = historyFrom(ix, car, trip);
         const facts = sort > known ? undefined : said.get(trip);
         const waits = (h) => { const e = ix.trips[h.trip]; return !!(e && e.health_wait); };       // computed before the rows it needed
@@ -633,13 +690,13 @@ async function make(ctx) {
             warnings,
             refuels: facts ? facts.refuels : [],
             lost: v.lost, missing: v.missing,
-            queued: prev && prev.queued ? prev.queued : null,
+            queued: prev && prev.queued ? prev.queued : told ? { at: told.queued.at, copy: true } : null,
             tg_skip: prev && prev.queued ? null : (prev ? prev.tg_skip || null : null)
         };
         // the message: once per trip, never again (a later recompute keeps the mark). A report made again only because the
         // calculation changed (the same segments) sends none at all: whatever kept its message back then still stands
         // ('bridge_off' aside, which requeue() looks after)
-        let tgTyres = prev && prev.tg_tyres ? prev.tg_tyres : undefined;
+        let tgTyres = prev && prev.tg_tyres ? prev.tg_tyres : told ? told.tg_tyres : undefined;
         if (!report.queued && !(prev && sameSegs(prev.basis, basis))) {
             try {
                 const due = at ? Health.due(at) : null;
@@ -669,10 +726,11 @@ async function make(ctx) {
         };
         await rs.saveTyres(car, hist);
         await rs.saveRecords(car, recordsOf(car, { trips: Object.assign({}, ix.trips, { [trip]: entry }) }, now));
-        const latest = Object.keys(ix.trips).every((id) => id === trip || !((ix.trips[id].sort || 0) > sort));
+        const latest = Object.keys(ix.trips).every((id) => id === trip || !(whenOf(ix.trips[id]) > sort));
         if (latest) await rs.saveState(car, Object.assign({ car, trip }, report.state_end));
         // last, in memory too: the entry marks the trip done, and what is not written by then never would be
         ix.trips[trip] = entry;
+        if (ix.copies) delete ix.copies[trip];
         await rs.saveIndex(car);
         try { await writeAnswers(); } catch (e) { log.warn('report_answers', { reason: e.code || 'error' }); }
         log.info('report', {
@@ -711,7 +769,7 @@ async function make(ctx) {
     }
 
     /**
-     * One pass of the timer: the finished trips without an up-to-date report, at most `batch`. Reports of a calculation
+     * One pass of the timer: the finished trips without an up-to-date report, as many as the time allows. Reports of a calculation
      * that found other runs (basis.calc below RUNS_CALC) go first, oldest first, before any other trip: a report's
      * records are judged against the earlier trips' runs in index.json, and such a calculation ranks them otherwise
      * (0.31.0 kept no source, so the car's own 4.80 stood there as the rows' 4.23 and a newer 5.10 of the car's beat
@@ -723,15 +781,27 @@ async function make(ctx) {
     async function sweep() {
         const d = await ensureDirs();
         if (!d.rep) return { done: 0, left: 0 };
+        // a car whose index cannot be read now waits, the others do not; an index that did not get to the disk goes there first
+        const cannot = new Set();
+        for (const car of new Set((await rs.cars()).concat(store.list().map((v) => v.car)))) {
+            try { await rs.index(car); if (rs.unsaved.has(car)) await serial(() => rs.saveIndex(car)); } catch (e) {
+                if (!rs.unsaved.has(car)) cannot.add(car);
+                log.warn('report', { car, result: 'error', reason: 'index ' + (e.code || 'error') });
+            }
+        }
         // a press on «Сменил колёса» whose corrections a crash or a full disk cut short
         for (const car of await rs.cars()) {
             try { await serial(() => correctWheels(car)); } catch (e) { log.warn('wheels', { car, result: 'error', reason: e.code || 'error' }); }
         }
+        for (const v of store.list()) {
+            if (!v.copy || cannot.has(v.car) || !(await rs.index(v.car)).trips[v.trip]) continue;
+            try { await serial(() => (store.copyOf(v.car, v.trip) ? setAside(v.car, v.trip) : null)); } catch (e) { log.warn('report', { car: v.car, trip: v.trip, result: 'error', reason: e.code || 'error' }); }
+        }
         const now = cfg.now();
         const older = [], fresh = [], old = [], again = [];
         let bridgeOn = null;
-        for (const v of store.list()) {
-            if (!readiness(v, now, waitH)) continue;
+        for (const v of counted()) {
+            if (cannot.has(v.car) || !readiness(v, now, waitH)) continue;
             const b = basisOf(v);
             const key = v.car + '/' + v.trip;
             const f = failed.get(key);
@@ -739,7 +809,9 @@ async function make(ctx) {
             const ix = await rs.index(v.car);
             const e = ix.trips[v.trip];
             const end = isNum(v.end) ? v.end : v.received_last;
-            if (e && sameBasis(e.basis, b)) {
+            // a report from before 0.50.0 of a trip whose clock ran years ahead: it stands before all others (trips.js clockOk)
+            const ahead = e && e.sort > now + DAY && v.sortKey < e.sort;
+            if (e && sameBasis(e.basis, b) && !ahead) {
                 if (e.tg_skip === 'bridge_off' && !e.queued && isNum(end) && now - end <= DAY && d.tg) {
                     if (bridgeOn === null) { const bs = await rs.readTgStatus(); bridgeOn = !!(bs && bs.on === true); }
                     if (bridgeOn) again.push(v);
@@ -755,11 +827,14 @@ async function make(ctx) {
         }
         const byTime = (a, b) => a.sortKey - b.sortKey;
         const all = older.sort(byTime).concat(fresh.sort(byTime), old.sort(byTime));
-        const todo = all.slice(0, batch);
-        let done = 0;
-        for (const v of todo) {
+        const t0 = Date.now();
+        let done = 0, gone = 0, spent = 0;
+        for (const v of all) {
+            if (closed || gone >= batch || (gone && Date.now() - t0 > workMs)) break;
+            if (gone++) await new Promise((r) => { setTimeout(r, Math.min(REST_MS, Math.max(5, spent / 2))); });
+            await ctx.filesCounted;         // (keep_web.js: «Данные» counts its files now; null else)
             if (closed) break;
-            const key = v.car + '/' + v.trip;
+            const key = v.car + '/' + v.trip, t1 = Date.now();
             try {
                 if (await serial(() => compute(v.car, v.trip))) done++;
                 failed.delete(key);
@@ -767,17 +842,18 @@ async function make(ctx) {
                 failed.set(key, { basis: basisOf(v), at: cfg.now(), n: (failed.has(key) ? failed.get(key).n : 0) + 1 });
                 log.error('report', { car: v.car, trip: v.trip, result: 'error', msg: String(e && (e.code || e.message) || e) });
             }
+            spent = Date.now() - t1;
         }
         if (!closed) await serial(() => papers.sweep());
-        await serial(() => fuelNotes(store.list()));
+        await serial(() => fuelNotes(counted()));
         if (!closed) await serial(() => pay.step());
         if (!closed) await serial(() => pay.refresh()).catch((e) => log.warn('report_price', { result: 'error', reason: e.code || 'error' }));
-        await serial(() => summaries(store.list()));
+        await serial(() => summaries(counted()));
         if (!closed) dtc.refresh();          // (not waited for: only looks, or makes its index beside the sweep)
         if (!closed) await serial(() => bmw.step()).catch((e) => log.warn('bmw_warn', { result: 'error', reason: e.code || 'error' }));
         if (!closed) await serial(() => table.step());
         if (!answersDone && d.tg) { try { await writeAnswers(); } catch (e) { /* the next pass */ } }
-        const left = all.length - todo.length;
+        const left = all.length - gone;
         if (left) log.info('report_sweep', { n: done, left });
         return { done, left };
     }
@@ -787,7 +863,7 @@ async function make(ctx) {
         timer = setTimeout(() => {
             timer = null;
             running = sweep().catch((e) => log.error('report_sweep', { msg: String(e && (e.code || e.message) || e) }))
-                .then(() => { running = null; schedule(sweepMs); });
+                .then((r) => { running = null; schedule(r && r.left ? Math.min(REST_MS, sweepMs) : sweepMs); });
         }, ms);
         if (timer.unref) timer.unref();
     }
@@ -818,6 +894,7 @@ async function make(ctx) {
         const w = await rs.wheels(car), last = before ? Health.lastSet(w.marks) : null;
         const moved = last !== null && last.at > at && now - last.set <= Health.TH.undoMs ? last : null;
         const marks = Health.mark(w.marks.filter((m) => m !== moved), at, now, sorts);
+        if (marks.length > Health.TH.marks && marks.length > w.marks.length) return 'wheelsfull';
         await rs.saveWheels(car, marks, w.todo === null ? at : Math.min(at, w.todo));
         log.info('wheels', { car, kind: before ? 'before' : 'now', result: 'ok', n: marks.length });
         return 'wheels';
@@ -880,11 +957,13 @@ async function make(ctx) {
             const paper = await pages.data.appPaper(id);
             return r === 'saved' ? { status: 200, paper, health: paper.table } : Ups.no('changed', { paper });
         }),
-        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : { status: 200, health: r.table }; }),
+        remove: change(async (id) => { const r = await papers.remove(id); return r.code === 'error' ? Ups.no('internal') : Object.assign({ status: 200, gone: r.code === 'deleted', health: r.table }, r.left ? { left: r.left } : {}); }),
         // how to talk to him and what is remembered (me.js), in the same queue as what is learnt of a thing said; body: undefined to look only
         me: change(async (body) => {
             const now = cfg.now(), was = await rs.readMe(now), r = body === undefined ? { state: was } : Me.change(was, body, now);
             if (!r.state) return Ups.no('bad_value', r.bad ? { field: r.bad } : {});
+            if (ups.less(was, r.state)) await ups.forgot(was, r.state);
+            if (body && body.forget === 'all') await rs.forgetMe(null, true);        // (a list that broke: he sees none of its lines, they are there all the same)
             if (r.state !== was) await rs.saveMe(r.state);
             return { status: 200, me: Me.shape(r.state) };
         })
@@ -905,13 +984,20 @@ async function make(ctx) {
         return (await table.count((await rs.cars()).indexOf(want) >= 0 ? want : await newestCar())).answer;
     }
     /**
-     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. A car that is named and is not there gets no
-     * other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
+     * POST .../health/mark (kind 'mark') and .../car/card ('card') -> { status, body } or a refusal as Ups.no. Without a car: the only one; two or more: the one whose table was shown to him last (seen: app_web.js
+     * knows it of a phone), when the number he sends can be of it; else 422, field car. A car that is named and is not there gets no other one's marks. (What he says aloud of the intervals comes with the bridge's jobs: report_terms.js.)
      */
-    const change1 = (kind, fn) => async function (want, body) {
+    /** Can what he sends be about this car's table? Its number is never ahead of the table's. */
+    async function canBe(kind, car, body) {
+        const t = (await table.count(car)).answer, n = kind === 'card' ? t.card && t.card.rev : t.rev;
+        return !body || !isNum(body.rev) || body.rev <= n;
+    }
+    const change1 = (kind, fn) => async function (want, body, seen) {
         if (!(await ensureDirs()).rep) return Ups.no('not_ready');
         return serial(async () => {
-            const car = want ? ((await rs.cars()).indexOf(want) >= 0 ? want : null) : await newestCar();
+            const cars = await rs.cars(), one = want || (cars.length > 1 ? seen : await newestCar()), car = cars.indexOf(one) >= 0 ? one : null;
+            // (which one, only he knows: the one that drove last may be another by now)
+            if (!want && cars.length > 1 && (car === null || !(await canBe(kind, car, body)))) return { status: 422, body: { ok: false, error: 'bad_value', retry: 'never', field: 'car', text: 'Машин две или больше: выберите, о какой речь' } };
             if (car === null) return { status: 404, error: 'no_reports', retry: 'later', after: 3600 };
             try { return await fn(car, body); } catch (e) {
                 log.warn('health', { kind, result: 'error', reason: e.code || 'error' });
@@ -921,11 +1007,11 @@ async function make(ctx) {
     };
     const healthMark = change1('mark', (car, body) => table.mark(car, body)), carCard = change1('card', (car, body) => table.card(car, body));
 
-    /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving. */
+    /** GET /ui/papers/<file>: a page of a paper as he sent it. A stranger's file: nothing in it may run, a PDF is only for saving, and the browser keeps no copy (it would outlive the login). */
     async function paperPage(req, res, name) {
         const f = await rs.openPage(name);
         if (!f) return ctx.ui.notFound(res);
-        const h = { 'content-type': PAGE_TYPES[f.ext], 'content-length': String(f.size), 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; sandbox" };
+        const h = { 'content-type': PAGE_TYPES[f.ext], 'content-length': String(f.size), 'content-security-policy': "default-src 'none'; sandbox" };
         if (f.ext === 'pdf') h['content-disposition'] = 'attachment; filename="' + name + '"';
         res.writeHead(200, H.headers(h));
         return pipeline(f.fh.createReadStream({ end: Math.max(0, f.size - 1) }), res).catch(() => {});         // he closed the page
@@ -949,6 +1035,19 @@ async function make(ctx) {
         return mem && cfg.now() < mem.exp ? mem : null;
     }
 
+    /** Everybody out (logins.js): the chat, which the bridge tells so, and a code that waits. Rejects when it could not be written. */
+    async function closeChat() {
+        const d = await ensureDirs(), chat = await rs.readTgChat();
+        if (!d.tg) { if (chat && isNum(chat.chat_id)) throw Object.assign(new Error('tg'), { code: 'nodir' }); mem = null; return; }
+        const c = await control(), bst = await rs.readTgState(), n = bst && bst.applied && isNum(bst.applied.unbind_n) ? bst.applied.unbind_n : 0;
+        mem = null;
+        c.unbind_n = Math.max(isNum(c.unbind_n) ? c.unbind_n : 0, n) + 1;
+        c.unbind_why = 'closed';
+        c.bind = null;
+        await rs.writeControl(c);
+        log.info('tg_action', { kind: 'closed', n: c.unbind_n });
+    }
+
     async function action(req, res, name) {
         const d = await ensureDirs();
         if (!d.tg) return H.redirect(res, '/tg?m=nodir');
@@ -970,6 +1069,7 @@ async function make(ctx) {
             }
             if (name === 'unbind') {
                 c.unbind_n = next(c.unbind_n, ap.unbind_n);
+                delete c.unbind_why;
                 await rs.writeControl(c);
                 mem = null;
                 log.info('tg_action', { kind: 'unbind', n: c.unbind_n });
@@ -991,12 +1091,13 @@ async function make(ctx) {
         return ctx.ui.notFound(res);
     }
 
-    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, waiting, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw, health });
+    const pages = P.make({ cfg, store, rs, text, ui: ctx.ui, waitH, readiness, basisOf, sameBasis, sameSegs, leftOf, sortsOf, newestCar, papers, ups, code, control, dirsOk: () => dirs, bmw, health });
 
     if (typeof cfg.reportHook === 'function') cfg.reportHook({ sweep, priceLook, table, compute, rs, readiness, basisOf, code: () => mem, writeAnswers, bmw, dtc, carFaults });
 
     return {
         name: 'reports',
+        features: { car: ['faults.1'] },
         api: carFaults.api,
         page(p) {
             if (p === '/car') return pages.car;
@@ -1017,7 +1118,8 @@ async function make(ctx) {
         nav: [{ href: '/car', label: 'Состояние' }, { href: '/papers', label: 'Документы' }, { href: '/records', label: 'Рекорды' }, { href: '/tg', label: 'Telegram' }],
         tripBox: (car, trip, view) => pages.tripBox(car, trip, view),
         // the same as data for the new page (lib/ui_web.js), and for the phone app (lib/app_web.js); up: the app's alone
-        data: Object.assign({}, pages.data, { page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows }, change: appChange }),
+        data: Object.assign({}, pages.data, { counting: leftOf, page: paperPage, odo, health, healthMark, carCard, carIds: () => rs.cars(), askedOf: (car) => table.askedOf(car), faults: (car) => bmw.faults(car), up: { known: ups.known, state: ups.state, page: ups.page, send: ups.send, say: ups.say, said: ups.said, sayState: ups.sayState, rows: ups.rows, phones: ups.phones }, change: appChange }),
+        closeChat,
         async start() { schedule(firstMs); schedulePrices(); dtc.refresh(); },
         async close() {
             closed = true;

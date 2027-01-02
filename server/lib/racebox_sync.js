@@ -34,6 +34,7 @@
 const V = 1;                          // the calculation's version: a match of an older one is made again
 const TH = Object.freeze({
     searchMs: 600000,                 // the coarse search: +-10 min around the car's clock
+    spanMs: 86400000,                 // the two are compared over a day at most, from where they meet: a session has hours, a made-up file with pauses may span years
     candDr: 0.03,                     // coarse peaks within 0.03 of the best are tried ...
     candMax: 5,                       // ... at most 5, the closest to the car's clock first
     tieR: 0.0005,                     // judged r this close: the one closest to the car's clock
@@ -178,7 +179,7 @@ function toMono(m, utc) { const b = m.b * 1e-6; return (utc - m.off - m.a + b * 
  */
 function judge(rb, car, m) {
     const h = TH.evalH;
-    const m0 = Math.max(car.mono[0], toMono(m, rb.utc[0])), m1 = Math.min(car.mono[car.n - 1], toMono(m, rb.utc[rb.n - 1]));
+    const m0 = Math.max(car.mono[0], toMono(m, rb.utc[0])), m1 = Math.min(car.mono[car.n - 1], toMono(m, rb.utc[rb.n - 1]), m0 + TH.spanMs);
     if (!(m1 > m0)) return { r: NaN, scale: NaN, rms_kmh: NaN, moving_s: 0, pairs: 0 };
     const N = Math.min(2000000, Math.floor((m1 - m0) / h) + 1);
     const c = uniform(car.mono, car.kmh, car.n, m0, h, N, TH.carGapMs, TH.carHoldKmh);
@@ -217,7 +218,7 @@ function syncBoot(rb, car, opts) {
     const mref = Math.round((car.mono[0] + car.mono[car.n - 1]) / 2);
     base.mref = mref;
     // the car's span that can meet the RaceBox's at any lag searched
-    const lo = Math.max(car.mono[0], rb.utc[0] - car.off - W), hi = Math.min(car.mono[car.n - 1], rb.utc[rb.n - 1] - car.off + W);
+    const lo = Math.max(car.mono[0], rb.utc[0] - car.off - W), hi = Math.min(car.mono[car.n - 1], rb.utc[rb.n - 1] - car.off + W, lo + TH.spanMs);
     if (!(hi - lo >= 10000)) return Object.assign(base, { why: 'no_overlap' });
 
     // 1. coarse
@@ -287,7 +288,7 @@ function refine(rb, car, Lc, mref) {
     const hf = TH.fineH;
     const sp = Math.round(TH.fineSpanMs / hf);
     const wins = [];
-    const ovLo = Math.max(car.mono[0], rb.utc[0] - car.off - Lc), ovHi = Math.min(car.mono[car.n - 1], rb.utc[rb.n - 1] - car.off - Lc);
+    const ovLo = Math.max(car.mono[0], rb.utc[0] - car.off - Lc), ovHi = Math.min(car.mono[car.n - 1], rb.utc[rb.n - 1] - car.off - Lc, ovLo + TH.spanMs);
     const cand = [];
     const take = (w0, Nf) => {
         const Cf = deriv(uniform(car.mono, car.kmh, car.n, w0, hf, Nf, TH.carGapMs, TH.carHoldKmh), hf, TH.derivMs);

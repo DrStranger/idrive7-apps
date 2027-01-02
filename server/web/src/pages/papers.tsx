@@ -17,7 +17,7 @@ const TYPE_RU: Record<string, string> = { work: 'работа', part: 'дета�
 const link = 'decoration-faint text-white underline underline-offset-4 hover:decoration-white';
 
 /** The state of the reading in words, after a colon. */
-export const readingText = (s: PapersState) => (s.why?.replace(/\.$/, '') || (s.on ? 'читаю фото, которые вы пришлёте боту' : 'чтение выключено')) + (s.month ? '. За месяц ' + s.month : '');
+export const readingText = (s: PapersState) => (s.why?.replace(/\.$/, '') || (s.on ? (s.group ? 'читаю фото из приложения, из группы в Telegram фото не беру' : 'читаю фото, которые вы пришлёте боту') : 'чтение выключено')) + (s.month ? '. За месяц ' + s.month : '');
 
 /** The year and the month a paper stands under: its own date, else the day it was sent. year 0: neither is known. */
 function placeOf(p: Paper): { year: number; month: number } {
@@ -84,8 +84,8 @@ function Pages({ pages }: { pages: Paper['pages'] }) {
   );
 }
 
-/** «Удалить» asks once more in its place; a paper that is gone leaves the list with this button. */
-function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) {
+/** «Удалить» asks once more in its place (say: with these words); a paper that is gone leaves the list with this button. */
+function Delete({ id, say, done }: { id: string; say: string; done: (code: string | null) => void }) {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState(false);
@@ -94,7 +94,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
     setBusy(true);
     setFail(false);
     try {
-      const code = await postForm('/papers/delete', { id: p.id });
+      const code = await postForm('/papers/delete', { id });
       setFail(code !== 'deleted');
       done(code);
     } catch {
@@ -113,10 +113,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
   }
   return (
     <div role="group" aria-label="Удалить документ" className="border-destructive border-l-2 pl-3.5">
-      <p className="text-sm">
-        {p.src === 'say' ? 'Удалить эту запись?' : 'Удалить этот документ?'}
-        {p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : ''} Вернуть будет нельзя.
-      </p>
+      <p className="text-sm">{say} Вернуть будет нельзя.</p>
       {fail && (
         <p role="alert" className="text-warn mt-1.5 text-sm">
           Не получилось удалить. Обновите страницу и попробуйте ещё раз.
@@ -134,7 +131,7 @@ function Delete({ p, done }: { p: Paper; done: (code: string | null) => void }) 
   );
 }
 
-function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: string | null) => void }) {
+function PaperRow({ p, many, shared, done }: { p: Paper; many: boolean; shared: boolean; done: (code: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const said = p.src === 'say';
   const name = p.seller || p.title || p.label;
@@ -191,7 +188,15 @@ function PaperRow({ p, many, done }: { p: Paper; many: boolean; done: (code: str
             </dl>
             {p.items.length > 0 && <Items items={p.items} />}
             {p.pages.length > 0 && <Pages pages={p.pages} />}
-            <Delete p={p} done={done} />
+            <Delete
+              id={p.id}
+              say={
+                (said ? 'Удалить эту запись?' : 'Удалить этот документ?') +
+                (p.fuel?.refuel ? ' Его цена у заправки тоже пропадёт.' : '') +
+                (shared ? ' Фото останется: на нём есть ещё один документ.' : '')
+              }
+              done={done}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -229,8 +234,7 @@ function Setup({ bind }: { bind: boolean }) {
   const steps: ReactNode[] = [
     'Откройте platform.claude.com, на странице Billing пополните баланс (от 5 $) и при желании задайте лимит расходов.',
     'Создайте ключ API (API keys → Create key). Scope — одно рабочее пространство, не Organization.',
-    'В файле .env на сервере допишите строку RECV_CLAUDE_KEY=…',
-    'Перезапустите: docker compose up -d',
+    'Впишите ключ в настройки сервера: README, раздел «Чеки по фото: ключ Claude по шагам».',
     'Пришлите боту в Telegram фото чека или заказ-наряда.',
   ];
   if (bind)
@@ -253,7 +257,6 @@ function Setup({ bind }: { bind: boolean }) {
           </li>
         ))}
       </ol>
-      <p className="text-faint mt-6 text-xs">Подробно — README сервера, «Чеки по фото: ключ Claude по шагам».</p>
     </Section>
   );
 }
@@ -274,6 +277,8 @@ export default function PapersPage() {
   const year = want !== null && years.includes(want) ? want : years[0];
   const rows = totals.find((t) => t.year === year)?.rows ?? [];
   const many = new Set(papers.map((p) => p.car)).size > 1;
+  // two papers on one photo: it goes with the last of them
+  const shared = (p: Paper) => papers.some((q) => q !== p && q.pages.some((x) => p.pages.some((y) => y.href === x.href)));
   const done = (code: string | null) => {
     setSp(code ? { m: code } : {}, { replace: true });
     reload(true);
@@ -285,7 +290,6 @@ export default function PapersPage() {
         {data.message && <Note tone={m === 'deleted' ? 'ok' : 'warn'}>{data.message}</Note>}
         <Note tone={state.on && state.why ? 'warn' : 'info'}>
           <span className="block first-letter:uppercase">{readingText(state)}</span>
-          {!state.on && !none && state.why?.includes('RECV_CLAUDE_KEY') && <span className="mt-0.5 block">Чтобы читать новые, задайте RECV_CLAUDE_KEY в файле .env на сервере и перезапустите: docker compose up -d</span>}
           {state.why?.includes('Telegram') && (
             <span className="mt-0.5 block">
               Подробности на странице{' '}
@@ -301,7 +305,7 @@ export default function PapersPage() {
         state.on ? (
           <div className="mt-8">
             <Empty title="Документов пока нет">
-              Пришлите боту в Telegram фото чека или заказ-наряда, можно PDF. Бот прочитает дату, сумму, работы и пробег, а цену топлива сам запишет к заправке.
+              {state.group ? 'Сначала привяжите личный чат с ботом вместо группы, потом пришлите ему' : 'Пришлите боту в Telegram'} фото чека или заказ-наряда, можно PDF. Бот прочитает дату, сумму, работы и пробег, а цену топлива сам запишет к заправке.
               {bind && (
                 <>
                   {' '}
@@ -342,12 +346,29 @@ export default function PapersPage() {
             <Section key={year + '-' + month} title={month ? MONTHS[month - 1] : 'Дата неизвестна'} className="mt-10">
               <ul className="-mt-2">
                 {list.map((p) => (
-                  <PaperRow key={p.id} p={p} many={many} done={done} />
+                  <PaperRow key={p.id} p={p} many={many} shared={shared(p)} done={done} />
                 ))}
               </ul>
             </Section>
           ))}
         </>
+      )}
+      {data.unread && (
+        <Section title="Не прочитано" className="mt-10">
+          <p className="text-faint text-sm">Фото и слова, из которых не вышло записи. Они лежат здесь, пока вы их не удалите.</p>
+          <ul>
+            {data.unread.map((x) => (
+              <li key={x.id} className="border-hair space-y-4 border-b py-5">
+                <p className="text-sm">
+                  {x.sentText}: {x.why}
+                </p>
+                {x.note && <p className="text-faint text-sm">{x.said ? 'Ваши слова' : 'Вы написали'}: {x.note}</p>}
+                {x.pages.length > 0 && <Pages pages={x.pages} />}
+                <Delete id={x.id} say={x.said ? 'Удалить эти слова?' : 'Удалить эти фото?'} done={done} />
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
     </>
   );

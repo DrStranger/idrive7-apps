@@ -23,8 +23,10 @@ const Log = require('./log');
 const H = require('./http');
 const T = require('./trips');
 const Pages = require('./pages');
+const { HELP } = require('./help');
 const U = require('./racebox_upload');
 const { CAR_RE } = require('./format');
+const { clustersOf } = require('./keys');
 const St = require('./dash_store');
 
 const REFUSED = Log.allow(['rev', 'have']);
@@ -60,7 +62,7 @@ const MSG = {
     e_name: 'Название: от 1 до 24 букв и цифр.',
     e_gone: 'Этих приборов уже нет.',
     e_rev: 'Версий больше нельзя: сделайте копию и отправьте её.',
-    e_storage: 'Не удалось записать: на сервере нет места или нет доступа к папке data/dash.',
+    e_storage: 'Не удалось записать: на сервере нет места или нет доступа к файлам. То, что уже сохранено, цело. ' + HELP.rights,
     e_bad: 'Не получилось. Обновите страницу и попробуйте снова.'
 };
 /** The save's refusals: the status and the words. */
@@ -119,7 +121,7 @@ async function make(ctx) {
         keys.carsList().forEach((c) => {
             if (!c.keys.length) return;
             const last = c.keys.reduce((a, k) => (!a || (k.used || 0) > (a.used || 0) ? k : a), null);
-            map.set(c.car, { car: c.car, paired: true, seen: last.used || null, asked: null, app: last.app || null });
+            map.set(c.car, { car: c.car, paired: true, seen: last.used || null, asked: null, app: clustersOf(c.keys) });
         });
         S.cars.forEach((c, car) => {
             if (car === St.NOCAR) return;
@@ -159,11 +161,11 @@ async function make(ctx) {
             why: null, needApp: null, edited: !!s && s.core !== a.core, sent: s ? { rev: s.rev, at: s.at, bytes: s.bytes } : null
         }, stateOf(c, d, car));
     }
-    const MAX = { all: St.ALL_MAX, sent: St.SENT_MAX, versions: St.OLD_MAX, bytes: S.textMax };
+    const MAX = { all: St.ALL_MAX, sent: St.SENT_MAX, versions: St.REV_MAX, bytes: S.textMax };
     function msgOf(m) { return Object.prototype.hasOwnProperty.call(MSG, m) ? { code: m, tone: /^e_/.test(m) ? 'warn' : 'muted', text: MSG[m] } : null; }
     /** What is wrong with the folder, for the page; null when all is well. */
     function troubleOf(c) {
-        if (S.why === 'EACCES' || S.why === 'EPERM') return 'Нет доступа к папке data/dash. На сервере: sudo chown -R 1000:1000 data';
+        if (S.why === 'EACCES' || S.why === 'EPERM') return 'У сервера нет доступа к вашим приборам. Они не удалены. ' + HELP.rights;
         if (S.why === 'ENOSPC' || S.why === 'EDQUOT') return 'На сервере кончилось место: приборы не сохраняются.';
         if (S.why) return 'Сервер не может записать приборы (' + S.why + ').';
         const lost = c ? Array.from(c.items.values()).filter((d) => (d.sent && d.sent.lost) || c.hurt.has(d.id)) : [];
@@ -269,6 +271,7 @@ async function make(ctx) {
         const r = await U.receive(req, { boundary, cap: SAVE_MAX, fileField: 'file', onData: async (b) => { parts.push(b); } });
         if (r.error === 'aborted') return;
         if (r.error) return no(r.error === 'too_big' ? 'too_large' : 'bad_request', null, !req.complete);
+        if (o.ended && await o.ended()) return o.gone();
         const f = r.fields, id = f.id || '', base = f.base === undefined ? '' : f.base, wanted = f.car || '';
         if ((id && !St.ID_RE.test(id)) || !/^(0|[1-9]\d{0,14})$/.test(base) || (wanted && !CAR_RE.test(wanted))) return no('bad_request');
         const text = Buffer.concat(parts).toString('utf8');
@@ -319,6 +322,7 @@ async function make(ctx) {
     return {
         name: 'dash',
         nav: [{ href: '/dash', label: 'Приборы' }],
+        features: { car: ['dash.1'] },
         api: { '/api/v1/dash/index': { GET: apiIndex }, '/api/v1/dash': { GET: apiFile } },
         page: (p) => { const m = PAGE_RE.exec(p); return m ? (req, res, url) => pageList(req, res, url, m[1] || '') : null; },
         actions: { prefix: '/dash/', names: ACTIONS, run },

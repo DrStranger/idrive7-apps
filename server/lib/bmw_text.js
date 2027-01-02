@@ -24,23 +24,24 @@ const PART_RU = Object.freeze({
 const MONTH_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
 const HEAD = { locked: 'Машина закрыта', unlocked: 'Машина не закрыта', partly: 'Машина закрыта не полностью' };
 const HEAD_NONE = 'Закрыта ли машина, BMW не сообщил';
-const FOLDERS = 'mkdir -p data/cams/in data/tg data/cardata/in bmw-keys && sudo chown -R 1000:1000 data bmw-keys';      // the owner's command (README)
-const LOGS = 'docker compose ps cardata; docker compose logs cardata';
+
+const { HELP } = require('./help');
 
 /** /car after one of the block's buttons (?m=). */
 const MSG = Object.freeze({
     bmw_connect: 'Запросил код у BMW: он появится здесь через несколько секунд.',
     bmw_cancel: 'Подключение отменено.',
     bmw_disconnect: 'Отключаю BMW: сервер забудет вход через несколько секунд.',
+    bmw_forget: 'Удаляю вход BMW с сервера: это займёт несколько секунд.',
     bmw_refresh: 'Спрашиваю BMW. Новые данные появятся через несколько секунд.',
     bmw_fresh: 'Данные уже свежие: BMW спрашивали меньше двух минут назад.',
     bmw_often: 'Кнопка «Обновить» на сегодня израсходована: BMW даёт 50 запросов в сутки. Сервер продолжит опрашивать сам.',
     bmw_limit: 'Запросы к BMW на сегодня кончились. Сервер спросит сам, когда BMW снова ответит.',
     bmw_busy: 'Прошлая кнопка ещё выполняется. Подождите несколько секунд.',
     bmw_no: 'Сейчас так нельзя: обновите страницу.',
-    bmw_noid: 'Сначала впишите RECV_BMW_CLIENT_ID в файл .env на сервере (README, раздел «Данные BMW»).',
-    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. На сервере: docker compose ps cardata',
-    bmw_nodir: 'Нет доступа к папке data/cardata на сервере. На сервере: mkdir -p data/cardata/in && sudo chown -R 1000:1000 data'
+    bmw_noid: 'Сначала впишите Client ID в настройки сервера: README, раздел «Данные BMW».',
+    bmw_down: 'Модуль BMW не отвечает, сейчас это не сделать. ' + HELP.silent,
+    bmw_nodir: 'У сервера нет доступа к папке с данными BMW. ' + HELP.rights
 });
 
 const LABEL = Object.freeze({
@@ -68,22 +69,24 @@ const LABEL = Object.freeze({
 
 /** The connection, state by state: key -> (t, at) -> [tone, title, text]. t: the times a row names (ms or null), at: shortTime. */
 const NOTES = {
-    none: () => ['info', 'Модуль BMW ещё не отвечал', 'На сервере: ' + LOGS + '. Если папок нет: ' + FOLDERS],
-    stale: (t, at) => ['warn', 'Модуль BMW не отвечает с ' + at(t.at), 'Ниже то, что он успел узнать. На сервере: ' + LOGS],
-    late: () => ['warn', 'Модуль BMW не взял запрос', 'Подождите минуту; если ничего не изменится, на сервере: docker compose logs cardata'],
+    none: () => ['info', 'Модуль BMW ещё не отвечал', 'После первого запуска подождите минуту. ' + HELP.silent],
+    stale: (t, at) => ['warn', 'Модуль BMW не отвечает с ' + at(t.at), 'Ниже то, что он успел узнать. ' + HELP.silent],
+    late: () => ['warn', 'Модуль BMW не взял запрос', 'Подождите минуту. Если ничего не изменится: README, раздел «Часть сервера не отвечает».'],
     pend_connect: () => ['info', null, 'Запрашиваю код у BMW…'],
     pend_disconnect: () => ['info', null, 'Отключаю…'],
     pend_refresh: () => ['info', null, 'Спрашиваю BMW…'],
     off_no_id: () => ['info', null, 'BMW не подключён. Сервер может между поездками узнавать у BMW, закрыта ли машина, сколько топлива и какое давление в шинах. Как подключить: README, раздел «Данные BMW».'],
-    off_bad_id: () => ['warn', 'Client ID вписан с ошибкой', 'В файле .env на сервере строка RECV_BMW_CLIENT_ID должна быть такой, как её показывает кабинет BMW CarData: буквы, цифры и дефисы, без кавычек и пробелов. Поправьте и выполните docker compose up -d'],
-    off_keys_dir: () => ['warn', 'Модуль BMW не может писать в папку bmw-keys', 'На сервере: mkdir -p bmw-keys && sudo chown -R 1000:1000 bmw-keys, затем docker compose restart cardata'],
+    off_kept: () => ['warn', 'BMW выключен, но вход остался на сервере', 'Client ID в настройках сервера пустой или с ошибкой, поэтому у BMW сервер ничего не спрашивает. Ключи от прежнего подключения и VIN он хранит. ' +
+        'Чтобы удалить их, нажмите «Отключить BMW», а сам доступ отзовите в кабинете BMW CarData. Чтобы подключить снова, впишите верный Client ID: README, раздел «Данные BMW».'],
+    off_bad_id: () => ['warn', 'Client ID вписан с ошибкой', 'Он должен быть таким, как его показывает кабинет BMW CarData: буквы, цифры и дефисы, без кавычек и пробелов. ' + HELP.bmw],
+    off_keys_dir: () => ['warn', 'Модуль BMW не может сохранить вход', 'У него нет доступа к своей папке. ' + HELP.rights],
     ready: () => ['info', 'BMW ещё не подключён', 'Нажмите «Подключить BMW»: сервер получит у BMW код, а вы подтвердите его на сайте BMW под своей учётной записью. Пароль от BMW серверу не нужен.'],
     ready_expired: () => ['warn', 'Код не подтвердили вовремя', 'Он больше не действует. Нажмите «Подключить BMW» и получите новый.'],
     ready_denied: () => ['warn', 'На сайте BMW подключение отклонили', 'Если это вышло случайно, нажмите «Подключить BMW» ещё раз.'],
-    ready_refused: () => ['warn', 'BMW не выдал код', 'Проверьте в кабинете BMW CarData: Client ID в файле .env тот же, что там, и у него включены «CarData API» и «CarData Stream». Потом нажмите «Подключить BMW» ещё раз.'],
+    ready_refused: () => ['warn', 'BMW не выдал код', 'Проверьте в кабинете BMW CarData: Client ID в настройках сервера тот же, что там, и у него включены «CarData API» и «CarData Stream». Потом нажмите «Подключить BMW» ещё раз.'],
     ready_net: () => ['warn', 'BMW сейчас не отвечает', 'Попробуйте через несколько минут.'],
     ready_often: () => ['warn', 'Кодов запрошено слишком много', 'Подождите час и нажмите «Подключить BMW».'],
-    ready_changed: () => ['warn', 'Client ID в .env изменился', 'Прежний вход относился к другому Client ID, сервер его забыл. Нажмите «Подключить BMW».'],
+    ready_changed: () => ['warn', 'Client ID в настройках сервера изменился', 'Прежний вход относился к другому Client ID, сервер его забыл. Нажмите «Подключить BMW».'],
     wait_link: () => ['info', 'Подтвердите доступ на сайте BMW', '1. Нажмите «Открыть сайт BMW». 2. Войдите под своей учётной записью BMW. 3. Сверьте код и подтвердите. Эта страница обновится сама.'],
     wait_code: () => ['info', 'Подтвердите доступ на сайте BMW', '1. Откройте страницу подтверждения BMW: её адрес есть в кабинете BMW CarData. 2. Войдите под своей учётной записью BMW. 3. Введите этот код и подтвердите. Эта страница обновится сама.'],
     on_setup: () => ['ok', null, 'Подключено. Спрашиваю у BMW первые данные…'],
@@ -136,7 +139,7 @@ function make(opts) {
 
     /** What Telegram will be told: by the two switches of .env, whether there is a chat to tell, and whether BMW tells when the car is in use. */
     function warns(lock, open, bound, sees) {
-        if (!lock && !open) return 'Предупреждения в Telegram выключены в .env.';
+        if (!lock && !open) return 'Предупреждения в Telegram выключены в настройках сервера.';
         if (!bound) return 'Предупреждать некуда: Telegram не привязан (страница «Telegram»).';
         const what = lock && open ? 'Если машина простоит незакрытой или с чем-то открытым 10 минут, сервер напишет в Telegram.'
             : lock ? 'Если машина простоит незакрытой 10 минут, сервер напишет в Telegram.' : 'Если у машины что-то останется открытым на 10 минут, сервер напишет в Telegram.';

@@ -28,7 +28,11 @@
  * sessions: a new login pushes out the one seen longest ago. A session made under another gen (password.js) is
  * 'changed' and dropped. All times come from cfg.now().
  *
- * sessions.json: { v: 1, list: [{ h, ph, pu, csrf, gen, created, seen, rot, ua }] }  (h, ph: sha256 hex of the id and
+ * An id that was replaced and comes back after its 120 s is a copy of the cookie somewhere (0.50.0): the browser that has the newer id would never send
+ * it. Which of the two is his is not known, so the session ends for both, and he is told (session_replaced, onReplaced). `old` keeps the replaced ones, cut
+ * to 128 bits, as many as 90 days have.
+ *
+ * sessions.json: { v: 1, list: [{ h, ph, pu, csrf, gen, created, seen, rot, ua, old }] }  (h, ph: sha256 hex of the id and
  * of the previous id, pu: until when the previous one works). A broken file is set aside as
  * sessions.json.broken-<ms> (sessions_broken) and everyone logs in again. A file that is there but cannot be read
  * (EACCES, EIO) is not an empty list: load() rejects, and until a load goes through save() writes nothing, so a list
@@ -43,6 +47,7 @@ const Files = require('./files');
 const DAY = 86400000;
 const LIFE = Object.freeze({ idleMs: 30 * DAY, absMs: 90 * DAY, rotateMs: DAY, graceMs: 120000, max: 20, flushMs: 10 * 60000 });
 const PRE_MAX_AGE_S = 3600;
+const OLD_MAX = 100, OLD_RE = /^[0-9a-f]{32}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const silent = { info() {}, warn() {}, error() {} };
@@ -74,11 +79,12 @@ function names(cfg) {
     return { sid: insecure ? 'cc_sid' : '__Host-cc_sid', pre: insecure ? 'cc_pre' : '__Host-cc_pre', secure: !insecure };
 }
 
-/** A Cookie header -> { name: value }; the first of a repeated name wins. */
+/** A Cookie header -> { name: value }; the first of a repeated name wins. Its length is Node's to bound (16 KiB of headers): another site of the owner's domain can
+ *  add cookies of its own to it, and they must not take ours along. */
 function parseCookies(header) {
     const out = Object.create(null);
     const h = Array.isArray(header) ? header.join('; ') : header;
-    if (typeof h !== 'string' || h.length > 8192) return out;
+    if (typeof h !== 'string') return out;
     h.split(';').forEach((part) => {
         const i = part.indexOf('=');
         if (i < 1) return;
@@ -114,11 +120,14 @@ function cleanRec(r) {
     const num = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
     if (!HEX64.test(r.h) || !(r.ph === '' || HEX64.test(r.ph)) || !num(r.pu) || !TOKEN_RE.test(r.csrf)) return null;
     if (!Number.isSafeInteger(r.gen) || !num(r.created) || !num(r.seen) || !num(r.rot)) return null;
-    return { h: r.h, ph: r.ph, pu: r.pu, csrf: r.csrf, gen: r.gen, created: r.created, seen: r.seen, rot: r.rot, ua: typeof r.ua === 'string' ? r.ua.slice(0, 40) : '' };
+    return { h: r.h, ph: r.ph, pu: r.pu, csrf: r.csrf, gen: r.gen, created: r.created, seen: r.seen, rot: r.rot, ua: typeof r.ua === 'string' ? r.ua.slice(0, 40) : '',
+        old: (Array.isArray(r.old) ? r.old : []).filter((x) => typeof x === 'string' && OLD_RE.test(x)).slice(-OLD_MAX) };
 }
 
 class Sessions {
-    constructor(cfg, log) {
+    /** onReplaced(rec): a session ended because its replaced id came back. */
+    constructor(cfg, log, onReplaced) {
+        this.onReplaced = onReplaced || (() => {});
         this.cfg = cfg;
         this.log = log || silent;
         this.life = lifeOf(cfg);
@@ -129,9 +138,11 @@ class Sessions {
         this.recs = new Set();
         this.byH = new Map();         // sha256(sid) -> rec
         this.byPh = new Map();        // sha256(previous sid) -> rec, while its 120 s run
+        this.byOld = new Map();       // the first 128 bits of sha256(a replaced sid) -> rec
         this.saving = Promise.resolve();
         this.loadFailed = false;      // a load() that did not go through: save() refuses (sessions_save {code: 'not_loaded'})
         this.dirty = false;
+        this.unsaved = false;         // a change is not on the disk: tried again every minute and at the stop, else a session that ended lives again
         this.savedAt = 0;
         this.rotKey = crypto.randomBytes(32);   // memory only: the ids rotations give (_rotated)
     }
@@ -147,12 +158,14 @@ class Sessions {
         this.recs.add(rec);
         this.byH.set(rec.h, rec);
         if (rec.ph) this.byPh.set(rec.ph, rec);
+        rec.old.forEach((h) => this.byOld.set(h, rec));
     }
 
     _remove(rec) {
         this.recs.delete(rec);
         if (this.byH.get(rec.h) === rec) this.byH.delete(rec.h);
         if (rec.ph && this.byPh.get(rec.ph) === rec) this.byPh.delete(rec.ph);
+        rec.old.forEach((h) => { if (this.byOld.get(h) === rec) this.byOld.delete(h); });
     }
 
     _expired(rec, now) {
@@ -168,12 +181,13 @@ class Sessions {
         await Files.mkdirs(this.tmp);
         await fsp.chmod(this.dir, Files.DIR_MODE).catch(() => {});
         let raw = null;
-        try { raw = await fsp.readFile(this.file, 'utf8'); } catch (e) {
-            if (!e || e.code !== 'ENOENT') throw e;
+        try { raw = await Files.read(this.file, 'utf8'); } catch (e) {
+            if (e && e.code === 'not_file') raw = ''; else if (!e || e.code !== 'ENOENT') throw e;
         }
         this.recs = new Set();
         this.byH = new Map();
         this.byPh = new Map();
+        this.byOld = new Map();
         this.loadFailed = false;
         if (raw === null) return this;
         let d = null;
@@ -194,25 +208,27 @@ class Sessions {
      * load() that did not go through (code 'not_loaded': the file is left as it is).
      */
     save() {
+        this.unsaved = true;
         const next = this.saving.then(async () => {
+            this.unsaved = false;
+            this.dirty = false;
             if (this.loadFailed) throw Object.assign(new Error('not loaded'), { code: 'not_loaded' });
             await Files.mkdirs(this.tmp);
-            const list = Array.from(this.recs).map((r) => ({ h: r.h, ph: r.ph, pu: r.pu, csrf: r.csrf, gen: r.gen, created: r.created, seen: r.seen, rot: r.rot, ua: r.ua }));
+            const list = Array.from(this.recs).map((r) => ({ h: r.h, ph: r.ph, pu: r.pu, csrf: r.csrf, gen: r.gen, created: r.created, seen: r.seen, rot: r.rot, ua: r.ua, old: r.old }));
             await Files.writeAtomic(this.file, JSON.stringify({ v: 1, list }), this.tmp);
         });
-        this.saving = next.catch((e) => { this.log.error('sessions_save', { code: String(e && e.code || 'error') }); });
+        this.saving = next.catch((e) => { this.unsaved = true; this.log.error('sessions_save', { code: String(e && e.code || 'error') }); });
         this.savedAt = this._now();
-        this.dirty = false;
         return next;
     }
 
     async _saveQuiet() {
-        try { await this.save(); } catch (e) { /* logged by save(); the session still works in memory */ }
+        try { await this.save(); } catch (e) { /* logged by save(), tried again (maybeSave); the session still works in memory */ }
     }
 
-    /** The last-seen times, when they changed and the last save is 10 min old (called every minute). */
+    /** Every minute: what could not be written, and the last-seen times when they changed and the last save is 10 min old. */
     maybeSave() {
-        if (this.dirty && this._now() - this.savedAt >= this.life.flushMs) return this._saveQuiet();
+        if (this.unsaved || (this.dirty && this._now() - this.savedAt >= this.life.flushMs)) return this._saveQuiet();
         return Promise.resolve();
     }
 
@@ -237,7 +253,7 @@ class Sessions {
     async mint(o) {
         const now = this._now();
         const sid = token();
-        const rec = { h: sha256hex(sid), ph: '', pu: 0, csrf: token(), gen: o && Number.isSafeInteger(o.gen) ? o.gen : 0, created: now, seen: now, rot: now, ua: deviceLabel(o && o.ua) };
+        const rec = { h: sha256hex(sid), ph: '', pu: 0, csrf: token(), gen: o && Number.isSafeInteger(o.gen) ? o.gen : 0, created: now, seen: now, rot: now, ua: deviceLabel(o && o.ua), old: [] };
         this._add(rec);
         while (this.recs.size > this.life.max) {
             let old = null;
@@ -262,6 +278,12 @@ class Sessions {
         return null;
     }
 
+    /** The live session whose replaced id this is, its 120 s over. */
+    _copied(sid) {
+        const rec = typeof sid === 'string' && TOKEN_RE.test(sid) ? this.byOld.get(sha256hex(sid).slice(0, 32)) : null;
+        return rec && this.recs.has(rec) ? rec : null;
+    }
+
     /**
      * A request's sid under the current gen. 'ok' marks it seen and, 24 h after the last rotation, gives it a new id
      * (the cookie in .cookies; the old id works 120 s more). A request on the previous id within those 120 s gets the
@@ -269,7 +291,19 @@ class Sessions {
      */
     async check(sid, gen) {
         const f = this._find(sid);
-        if (!f) return { state: 'unknown' };
+        if (!f) {
+            const rec = this._copied(sid);
+            if (rec) {
+                const live = rec.gen === gen && !this._expired(rec, this._now());
+                this._remove(rec);
+                if (live) {
+                    this.log.warn('session_replaced', {});
+                    this.onReplaced(rec);
+                }
+                await this._saveQuiet();
+            }
+            return { state: 'unknown' };
+        }
         const rec = f.rec;
         const now = this._now();
         if (rec.gen !== gen) {
@@ -302,6 +336,10 @@ class Sessions {
         if (rec.ph) this.byPh.delete(rec.ph);
         this.byH.delete(rec.h);
         rec.ph = rec.h;
+        const was = rec.h.slice(0, 32);
+        rec.old.push(was);
+        if (rec.old.length > OLD_MAX) this.byOld.delete(rec.old.shift());
+        this.byOld.set(was, rec);
         rec.pu = now + this.life.graceMs;
         rec.h = sha256hex(fresh);
         rec.rot = now;
@@ -311,11 +349,10 @@ class Sessions {
         return { state: 'ok', rec, cookies: [this.cookie(fresh, rec)] };
     }
 
-    /** Ends the session of this sid (its current or previous id). -> true when there was one. */
+    /** Ends the session of this sid (its current id or one that was replaced). -> true when there was one. */
     async drop(sid) {
-        const f = this._find(sid);
-        if (!f) return false;
-        return this.dropRec(f.rec);
+        const f = this._find(sid), rec = f ? f.rec : this._copied(sid);
+        return rec ? this.dropRec(rec) : false;
     }
 
     async dropRec(rec) {
@@ -331,6 +368,7 @@ class Sessions {
         this.recs = new Set();
         this.byH = new Map();
         this.byPh = new Map();
+        this.byOld = new Map();
         await this._saveQuiet();
         return n;
     }
@@ -344,18 +382,32 @@ class Sessions {
         return n;
     }
 
-    /** [{ ua, created, seen }] of the live sessions of gen, newest first (for --status and a later sessions list). */
-    list(gen) {
+    /** Ends every session but this one. -> how many. */
+    async dropOthers(rec) {
+        let n = 0;
+        Array.from(this.recs).forEach((r) => { if (r !== rec) { this._remove(r); n++; } });
+        if (n) await this.save();
+        return n;
+    }
+
+    /** The session with this CSRF token (a rotation keeps it, a list that was read anew too) is there and has not run out. */
+    lives(csrf, gen) {
+        const now = this._now();
+        for (const r of this.recs) if (tokenEqual(r.csrf, csrf)) return r.gen === gen && !this._expired(r, now);
+        return false;
+    }
+    /** [{ ua, created, seen, me }] of the live sessions of gen, the one seen last first (logins.js); me: it is rec. */
+    list(gen, rec) {
         const now = this._now();
         return Array.from(this.recs).filter((r) => r.gen === gen && !this._expired(r, now))
-            .sort((a, b) => b.seen - a.seen).map((r) => ({ ua: r.ua, created: r.created, seen: r.seen }));
+            .sort((a, b) => b.seen - a.seen).map((r) => ({ ua: r.ua, created: r.created, seen: r.seen, me: r === rec }));
     }
 
     /** How many live sessions of gen a sessions.json holds, read only (the CLI; it never writes this file). */
     static async peek(cfg, gen) {
         const s = new Sessions(cfg, silent);
         let d = null;
-        try { d = JSON.parse(await fsp.readFile(s.file, 'utf8')); } catch (e) { d = null; }
+        try { d = JSON.parse(await Files.read(s.file, 'utf8')); } catch (e) { d = null; }
         if (!d || d.v !== 1 || !Array.isArray(d.list)) return 0;
         const now = s._now();
         return d.list.map(cleanRec).filter((r) => r && r.gen === gen && !s._expired(r, now)).length;

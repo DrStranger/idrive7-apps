@@ -5,8 +5,9 @@
  * its own limiter); a Basic Authorization header is never read any more.
  *
  * Failure limiter: per client address and kind ('bearer' for the car's API), failMax (20) DIFFERENT wrong
- * credentials within failWindowMs (10 min) block that kind for blockMs (15 min): 429 from the next request on, right
- * credentials included. Counting different ones only means a car that keeps asking with one stale key (it was
+ * credentials within failWindowMs (10 min) block that kind for blockMs (15 min): 429 from the next request on for what is not
+ * known. A key that is known is looked up before the block is asked (0.50.0): 256 bits are not guessed, and one stranger behind the same address
+ * must not stop the car's uploads and the owner's phone. Counting different ones only means a car that keeps asking with one stale key (it was
  * rejected, or its code ran out) is not mistaken for an attack. The login page counts its own failures apart
  * (login.js), because the owner's phone and the car share one address on the phone's hotspot: the car's stale key
  * never locks the owner out of the page, and the other way round. A missing credential is not a failure.
@@ -46,9 +47,9 @@ class Limiter {
             if (!e.seen.size && e.until <= now) this.map.delete(k);
         }
         if (hard && this.map.size >= 10000) {
-            // still full: drop the oldest half (insertion order)
+            // still full: half of it goes, the oldest first (insertion order); those that are blocked now only when the others are not enough
             let n = this.map.size >> 1;
-            for (const k of this.map.keys()) { if (n-- <= 0) break; this.map.delete(k); }
+            for (const shut of [false, true]) for (const [k, e] of this.map) { if (n <= 0) break; if ((e.until > now) === shut) { this.map.delete(k); n--; } }
         }
     }
     /** Seconds this address is still blocked for this kind, 0 when it is not. */

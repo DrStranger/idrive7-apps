@@ -28,6 +28,9 @@ async function token(fresh?: boolean): Promise<string | null> {
   return csrf;
 }
 
+/** For a request that is not a post() below: the archive of «Данные», sent with its progress. */
+export const csrfToken = token;
+
 export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal });
   if (r.status === 401) {

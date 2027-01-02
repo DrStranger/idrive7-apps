@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
-import { CarFront, Camera, Gauge, LayoutDashboard, LogOut, ReceiptText, Route, Send, Timer, Trophy } from 'lucide-react';
+import { CarFront, Camera, Database, Gauge, LayoutDashboard, LogOut, ReceiptText, Route, Send, Timer, Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AppInfo } from '@/lib/types';
 
@@ -17,10 +17,11 @@ function items(app: AppInfo | null): Item[] {
     { to: '/records', label: 'Рекорды', icon: Trophy, need: 'reports' },
     { to: '/cams', label: 'Камеры', icon: Camera, need: 'cams' },
     { to: '/racebox', label: 'RaceBox', icon: Timer, need: 'racebox' },
-    // wide: the eight tabs of a phone are full; there it is a row on «Машины»
+    // wide: the eight tabs of a phone are full; there these two are rows on «Машины»
     { to: '/dash', label: 'Приборы', icon: LayoutDashboard, need: 'dash', wide: true },
     { to: '/tg', label: 'Telegram', icon: Send, need: 'reports' },
     { to: '/cars', label: 'Машины', icon: CarFront, badge: app?.pending || 0 },
+    { to: '/data', label: 'Данные', icon: Database, wide: true },
   ];
   return all.filter((i) => !i.need || !app || app.modules[i.need]);
 }
@@ -109,8 +110,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {tabs.map((i) => (
             <NavLink key={i.to} to={i.to} end={i.end} aria-label={i.label}>
               {({ isActive }) => (
-                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 whitespace-nowrap', tabs.length > 7 ? 'font-narrow text-[11px]' : 'text-[10px]', on(i, isActive || (i.to === '/cars' && loc.pathname.startsWith('/dash'))) ? 'text-white' : 'text-faint')}>
-                  {on(i, isActive || (i.to === '/cars' && loc.pathname.startsWith('/dash'))) && <span className="bg-primary absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2" />}
+                <span className={cn('relative flex flex-col items-center gap-1 pt-2.5 pb-2 whitespace-nowrap', tabs.length > 7 ? 'font-narrow text-[11px]' : 'text-[10px]', on(i, isActive || (i.to === '/cars' && /^\/(dash|data)/.test(loc.pathname))) ? 'text-white' : 'text-faint')}>
+                  {on(i, isActive || (i.to === '/cars' && /^\/(dash|data)/.test(loc.pathname))) && <span className="bg-primary absolute top-0 left-1/2 h-[2px] w-6 -translate-x-1/2" />}
                   <i.icon className="size-[20px]" strokeWidth={1.6} />
                   {i.label}
                   {i.badge ? <span className="bg-warn absolute top-2 left-1/2 ml-2.5 size-[6px]" /> : null}

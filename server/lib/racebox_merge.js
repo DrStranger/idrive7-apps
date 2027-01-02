@@ -5,7 +5,7 @@
  *
  *   const M = require('./racebox_merge');
  *   M.carColumns(trips)                       -> the car's columns worth writing (keys of rec_format COLUMNS)
- *   await M.speedOf(t, readGz, unzipMax)      -> { [boot]: { n, mono, kmh, off } }   the car's speed samples, per boot
+ *   await M.speedOf(t, readGz, unzipMax)      -> { [boot]: { n, mono, kmh, off, cut } }   the car's speed samples, per boot (cut: not all, SPEEDS_MAX)
  *   await M.join(rb, plan, keys, readGz, unzipMax, onSample, onFlush)
  *        plan: [{ t (trip.json), boots: { [boot]: model } }] in time order; readGz(t, seq) -> Buffer; onSample(i, vals | null) for every sample i
  *        of rb in order (vals: Float64Array of keys, NaN unknown, reused: copy what you keep); onFlush() -> Promise of
@@ -15,7 +15,7 @@
  * it; the others the row before. No value further than 150 ms after the last row of a stretch, across rows more than
  * 1 s apart (the recorder paused, a segment lost) or between two trips. Rows are put on the RaceBox's time by their
  * boot's model (true utc = mono + off + a + b ppm), so a step of the head unit's wall clock changes nothing.
- * Node 20+; streams segment by segment (trips.js eachSegment).
+ * Node 20+; the segments are read one after the other, piece by piece (trips.js eachPart): a minute may unpack to 16 MiB.
  */
 const F = require('./format');
 const T = require('./trips');
@@ -24,6 +24,7 @@ const Y = require('./racebox_sync');
 const ROW_GAP_MS = 1000;
 const HOLD_MS = 150;
 const EDGE_MS = 2000;                 // a segment ending this long before the file's first sample is still read
+const SPEEDS_MAX = 1000000;           // speed samples of a trip that are compared: 27 h of driving without a stop at the car's 10 rows a second. A made-up trip may have any number
 const FLUSH_EVERY = 2048;             // onFlush at least every 2048 samples (and after every segment)
 const SKIP = new Set(['lat', 'lon', 'gnss_lat', 'gnss_lon', 'alt_m', 'heading_deg', 'gnss_heading_raw', 'gnss_speed_raw', 'gnss_height_raw',
     'gps_fix', 'gps_dr', 'vstate', 'odo_km', 'range_km', 'rev_max_rpm']);
@@ -38,11 +39,23 @@ function carColumns(trips) {
 /**
  * The car's speed samples of a trip, per boot: rows whose fresh bit says the speed came (else: when it changed), and
  * the first and last row of every segment with the value held (the speed comes on change only: standing still, the
- * last sample may be minutes old).
+ * last sample may be minutes old). No more than SPEEDS_MAX of a trip: they are all in memory at once.
  */
 async function speedOf(t, readGz, unzipMax) {
     const out = {};
-    await T.eachSegment(t, readGz, unzipMax, async (p, e, off) => {
+    let n = 0;
+    let held = null;                    // the last row with a speed or without: the one after it says whether it ends its segment
+    let at = null;                      // the boot that the last speeds went to
+    const put = (x, end) => {
+        if (!x || x.v === null) return;
+        const g = x.g, m = x.m;
+        if (!x.first && !end && (x.fresh === '' ? x.v === g.last : !F.freshHas(x.fresh, x.bit))) return;
+        if (g.mono.length && m <= g.mono[g.mono.length - 1]) return;
+        g.mono.push(m); g.kmh.push(x.v); g.last = x.v; n++; at = g;
+    };
+    await T.eachPart(t, readGz, unzipMax, (p, e, off, first) => {
+        if (n >= SPEEDS_MAX) { at.cut = true; return false; }
+        if (first) { put(held, true); held = null; }
         const iv = p.cols.indexOf('speed_kmh');
         if (iv < 0) return true;
         const bit = iv - F.LEAD_COLS.length;
@@ -50,24 +63,18 @@ async function speedOf(t, readGz, unzipMax) {
         let g = out[key];
         if (!g) g = out[key] = { mono: [], kmh: [], off: null, last: null };
         if (g.off === null && isNum(off)) g.off = off;
-        const nR = p.rows.length;
-        for (let ri = 0; ri < nR; ri++) {
+        for (let ri = 0; ri < p.rows.length; ri++) {
             const r = p.rows[ri];
-            const v = F.cellNumber(r[iv]);
-            if (v === null) continue;
-            const fresh = r[2];
-            const edge = ri === 0 || ri === nR - 1;
-            if (!edge && (fresh === '' ? v === g.last : !F.freshHas(fresh, bit))) continue;
-            const m = Number(r[1]);
-            if (g.mono.length && m <= g.mono[g.mono.length - 1]) continue;
-            g.mono.push(m); g.kmh.push(v); g.last = v;
+            put(held, false);
+            held = { g, bit, v: F.cellNumber(r[iv]), fresh: r[2], m: Number(r[1]), first: first && ri === 0 };
         }
         return true;
     });
+    put(held, true);
     const res = {};
     Object.keys(out).forEach((k) => {
         const g = out[k];
-        res[k] = { n: g.mono.length, mono: Float64Array.from(g.mono), kmh: Float32Array.from(g.kmh), off: g.off };
+        res[k] = { n: g.mono.length, mono: Float64Array.from(g.mono), kmh: Float32Array.from(g.kmh), off: g.off, cut: !!g.cut };
     });
     return res;
 }
@@ -83,6 +90,7 @@ async function join(rb, plan, keys, readGz, unzipMax, onSample, onFlush) {
     const u0 = rb.utc[0], u1 = rb.utc[rb.n - 1];
     let i = 0;
     let prev = null;                    // { U, v: Float64Array, trip }
+    let spare = null;                   // the one before it, filled anew
     let stopped = false;
 
     function at(t, a, b) {
@@ -101,7 +109,7 @@ async function join(rb, plan, keys, readGz, unzipMax, onSample, onFlush) {
     for (let ti = 0; ti < plan.length && !stopped; ti++) {
         const { t, boots } = plan[ti];
         const tripKey = t.car + '/' + t.trip;
-        await T.eachSegment({ segs: t.segs.filter((e) => {
+        await T.eachPart({ segs: t.segs.filter((e) => {
             const m = boots[String(e.boot)];
             if (!usable(m)) return false;
             return Y.toUtc(m, e.mono1) >= u0 - EDGE_MS && Y.toUtc(m, e.mono0) <= u1 + EDGE_MS;
@@ -111,19 +119,20 @@ async function join(rb, plan, keys, readGz, unzipMax, onSample, onFlush) {
             for (const r of p.rows) {
                 const U = Y.toUtc(m, Number(r[1]));
                 if (prev && U <= prev.U) continue;
-                const v = new Float64Array(nK);
+                const row = spare || { U: 0, v: new Float64Array(nK), trip: null }, v = row.v;
                 for (let k = 0; k < nK; k++) {
                     const j = idx[k];
                     const x = j >= 0 ? F.cellNumber(r[j]) : null;
                     v[k] = x === null ? NaN : x;
                 }
-                const row = { U, v, trip: tripKey };
+                row.U = U; row.trip = tripKey;
                 while (i < rb.n && rb.utc[i] < U) {
                     onSample(i, at(rb.utc[i], prev, row));
                     i++;
                     // the samples before a trip's first row come out here all at once: hand them on as they go
                     if (i % FLUSH_EVERY === 0 && (await onFlush()) === false) { stopped = true; return false; }
                 }
+                spare = prev;
                 prev = row;
             }
             if ((await onFlush()) === false) { stopped = true; return false; }
@@ -139,4 +148,4 @@ async function join(rb, plan, keys, readGz, unzipMax, onSample, onFlush) {
     return (await onFlush()) !== false;
 }
 
-module.exports = { carColumns, speedOf, join, usable, ROW_GAP_MS, HOLD_MS };
+module.exports = { carColumns, speedOf, join, usable, ROW_GAP_MS, HOLD_MS, SPEEDS_MAX };

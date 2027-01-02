@@ -12,7 +12,10 @@
  *   - the queue is listed as plain files only, and a file is removed by unlink (a link goes, never its target).
  *
  * Writes go through files.js writeAtomic (tmp 'wx' 0600 -> fsync -> rename -> fsync the folder), after the checks.
- * Node 20 or later; only core modules. Nothing here logs.
+ *
+ * readOwn is the one reader of a file of his that is about to be changed (data/reports, data/papers, data/cams/in, keys.json): what cannot be read is
+ * never taken for an empty file and written over.
+ * Node 20 or later; only core modules. Nothing here logs but readOwn, by the log that it is given.
  */
 const fs = require('fs');
 const fsp = fs.promises;
@@ -20,6 +23,7 @@ const path = require('path');
 const Files = require('./files');
 
 const MAX_READ = 1024 * 1024;
+const ASIDE_MAX = 99;
 const TMP_RE = /^\d+\.\d+\.[0-9a-f]{8}\.tmp$/;
 const C = fs.constants;
 const READ_FLAGS = C.O_RDONLY | (C.O_NOFOLLOW || 0) | (C.O_NONBLOCK || 0);
@@ -46,8 +50,20 @@ async function ensureDir(dir) {
     if (!(await realDir(dir))) throw unsafe(dir);
 }
 
-/** The bytes of a plain file. -> { buf, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | <errno code>. Never rejects. */
-async function readFileEx(file, max) {
+/**
+ * A big JSON is opened one at a time, into one place that stays: a page may open the hundreds of minutes of a trip, several pages do so at once, and the bytes that each
+ * had read would lie outside the heap until it is next swept, more of them than the container has.
+ */
+const BIG = 256 * 1024, STAYS = 2 * 1024 * 1024;
+let turn = Promise.resolve(), place = null;
+function inTurn(fn) {
+    const p = turn.then(fn);
+    turn = p.catch(() => {});
+    return p;
+}
+
+/** The bytes of a plain file. into(size): where to put them, else a Buffer of their own. -> { buf, why }: why null | 'missing' | 'link' | 'not_file' | 'too_big' | <errno code>. Never rejects. */
+async function readFileEx(file, max, into) {
     const cap = max > 0 ? max : MAX_READ;
     let fh = null;
     try {
@@ -55,7 +71,7 @@ async function readFileEx(file, max) {
         const st = await fh.stat();
         if (!st.isFile()) return { buf: null, why: 'not_file' };
         if (st.size > cap) return { buf: null, why: 'too_big' };
-        const buf = Buffer.alloc(st.size);
+        const buf = into ? into(st.size) : Buffer.alloc(st.size);
         let off = 0;
         while (off < st.size) {
             const r = await fh.read(buf, off, st.size - off, off);
@@ -74,7 +90,12 @@ async function readFileEx(file, max) {
 
 /** -> { value, why }: why as readFileEx, or 'broken'. Never rejects. */
 async function readJsonEx(file, max) {
-    const r = await readFileEx(file, max);
+    const size = await fsp.lstat(file).then((st) => st.size, () => 0);
+    if (size > BIG) return inTurn(() => parsed(file, max, (n) => (n > STAYS ? Buffer.alloc(n) : (place = place || Buffer.alloc(STAYS)))));
+    return parsed(file, max);
+}
+async function parsed(file, max, into) {
+    const r = await readFileEx(file, max, into);
     if (r.why) return { value: null, why: r.why };
     try { return { value: JSON.parse(r.buf.toString('utf8')), why: null }; } catch (e) { return { value: null, why: 'broken' }; }
 }
@@ -83,6 +104,38 @@ async function readJsonEx(file, max) {
 async function readJson(file, max) {
     const r = await readJsonEx(file, max);
     return r.value !== null && typeof r.value === 'object' ? r.value : null;
+}
+
+/** Out of the way, beside itself, over no older copy: <file>.bad, then .bad2, .bad3, ... -> the name; null: it is not there any more. Rejects when it stays. */
+async function putAside(file) {
+    for (let n = 1; n <= ASIDE_MAX; n++) {
+        const to = file + '.bad' + (n > 1 ? n : '');
+        try { await fsp.lstat(to); continue; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { await fsp.rename(file, to); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        return path.basename(to);
+    }
+    throw Object.assign(new Error('too many broken copies'), { code: 'aside_full' });
+}
+
+const reading = new Map();              // file -> the read under way: two at once must not both put aside what the first has made anew
+/**
+ * A file of his before it is changed: { max, fits(value): is it one of ours?, log }. -> { value, aside }: value null when there is none, or when it was
+ * broken: then it lies beside (putAside) and is said in the log. Rejects with .code (an errno, 'too_big', 'link', 'not_file') when it is there and
+ * cannot be read now: nothing may be written over it then.
+ */
+function readOwn(file, o) {
+    if (!reading.has(file)) {
+        reading.set(file, (async () => {
+            const r = await readJsonEx(file, o.max), name = path.basename(path.dirname(file)) + '/';
+            if (r.why === 'missing') return { value: null, aside: null };
+            if (r.why && r.why !== 'broken') throw Object.assign(new Error(name + path.basename(file) + ': ' + r.why), { code: r.why });
+            if (!r.why && r.value !== null && typeof r.value === 'object' && o.fits(r.value)) return { value: r.value, aside: null };
+            const aside = await putAside(file);
+            if (aside && o.log) o.log.error('file_broken', { name: name + aside });
+            return { value: null, aside };
+        })().finally(() => { reading.delete(file); }));
+    }
+    return reading.get(file);
 }
 
 /** data into file, atomically through tmpDir; both folders must be real. Rejects on failure. */
@@ -127,4 +180,4 @@ async function removeFile(dir, name) {
     try { await fsp.unlink(path.join(dir, name)); return true; } catch (e) { return false; }
 }
 
-module.exports = { realDir, ensureDir, readFileEx, readJsonEx, readJson, writeFile, writeJson, clearTmp, listFiles, has, removeFile, MAX_READ, TMP_RE, READ_FLAGS };
+module.exports = { realDir, ensureDir, readFileEx, readJsonEx, readJson, readOwn, putAside, writeFile, writeJson, clearTmp, listFiles, has, removeFile, MAX_READ, TMP_RE, READ_FLAGS };

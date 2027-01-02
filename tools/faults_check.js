@@ -368,7 +368,7 @@ async function checkReceiver() {
     is([(await app('faults')).items.length, readJ(at('tg/in/faults.json')).ask, fs.existsSync(at('reports/bmw_faults.json'))], [0, [], true], '5 BMW disconnected: nothing shown, nothing asked');
     NOW += 31 * DAY;
     await hook.sweep();
-    ok(!fs.existsSync(at('reports/bmw_faults.json')), '5 ... and a month later the ledger is gone');
+    ok(fs.existsSync(at('reports/bmw_faults.json')) && fs.readdirSync(at('reports')).some((f) => /^bmw_faults\.\d{4}\.json$/.test(f)), '5 ... and a month later the ledger is there still: only he deletes it; what the car before it had lies in the file of its year');
     await srv.close();
     await start({ RECV_BMW_SERIES: ' f40 ' });
     play(1);
@@ -751,7 +751,7 @@ function checkCar() {
     // two readings whose way took a different time; one out of order
     M2 = FC.take(FC.take(FC.cleanMemory(null, CARID, T0), reading(1000 + t, { 24: 'ok' }, {}), { t: t + 60000, got: t + 60000 }), reading(2000 + t, { 24: 'ok' }, { [A]: 9 }), { t: t + 30000, got: t + 90000 });
     is([M2.last.t, M2.seen[A].first], [t + 60000, t + 60000], '7 a later one is not earlier: our times never go back');
-    is([FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t - HOUR), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t + HOUR), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), null), FC.isOlder(M, reading(t + 1, { 24: 'ok' }, {}), t + 1)], [true, false, false, false], '7 an older one: only when that is sure');
+    is([FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t - HOUR, T0), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), t + HOUR, T0), FC.isOlder(M, reading(t - 1, { 24: 'ok' }, {}), null, T0), FC.isOlder(M, reading(t + 1, { 24: 'ok' }, {}), t + 1, T0)], [true, false, false, false], '7 an older one: only when that is sure');
 
     // a clear
     const all4 = { 18: 'ok', 24: 'ok', 42: 'ok', 64: 'ok' }, wipe = (at, units) => ({ cleared: { at, units } });
@@ -905,8 +905,9 @@ async function checkTexts() {
     await d.refresh();
     is([d.state(), await see(d, '24:ABC003')], [{ on: true, why: null, n: 0 }, ['l ' + EN.c1]], '8 no Russian file: BMW\'s own English');
     // half a file, a file of somebody else's: off with a code, and it works again when the file is right
+    // (no two of one length after each other: a disk may give two files written within some milliseconds one time, and a file of the same length and time is not read again)
     const ru = JSON.stringify(RUS), whole = PACK1();
-    const badRu = { cut: [ru.slice(0, 60), ru.slice(0, -1), '{', '', ' '], shape: ['[1]', '{"a":5}', '{"a" "b"}', '{"a":"b"}x', '{"a":"b",}', '{"a":"b";"c":"d"}', 'x', '{"a":{"b":"c"}}', '{"' + 'y'.repeat(200000) + '":"b"}'] };
+    const badRu = { cut: [ru.slice(0, 60), ru.slice(0, -1), '{', '', ' '], shape: ['[1]', '{"a":5}', '{"a":"b"}x', '{"a" "b"}', '{"a":"b",}', '{"a":"b";"c":"d"}', 'x', '{"a":{"b":"c"}}', '{"' + 'y'.repeat(200000) + '":"b"}'] };
     for (const w of Object.keys(badRu)) for (const v of badRu[w]) {
         now += HOUR;
         fs.writeFileSync(rf, v);

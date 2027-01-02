@@ -48,7 +48,9 @@
  *  - first_seen: our first date for the member's id (seen, kept across builds); last_seen: its newest fetch;
  *  - an accepted "no camera here" mark hides the record (kept in the base and on /cams, never in a pack), and a point of
  *    paid sources only within 50 m of a hidden one, directions compatible: a paid file never brings it back. A mark that
- *    names an adding source's camera hides that camera alone, never one another source has there.
+ *    names an adding source's camera hides that camera alone, never one another source has there. The mark knows the place
+ *    too (hide_at): an id that the feed has given to a camera elsewhere hides nothing, and the camera of that source at the
+ *    place is the hidden one, whatever its id is now (hidesNow).
  */
 const G = require('./geo');
 const S = require('./settings');
@@ -58,6 +60,9 @@ const CELL = 0.001;
 const SAME_SOURCE_M = 10;
 const TOLL_M = 2000;
 const HIDE_M = 50;
+const HIDE_MOVED_M = 300;   // a hidden camera's id this far from where it stood names another camera now (a feed numbered anew)
+const HIDE_FROM_M = 2000;   // ... or this far from the mark itself (a mark's camera is within 1000 m of it)
+const HIDE_SAME_M = 30;     // ... and the hidden one is its source's record this near the place
 const COVER_M = 10;
 const MEMBER_M = 100;       // a member of a group lies at most this far from its first row (match's largest radius)
 
@@ -275,9 +280,33 @@ function foldAdds(out, rowsOf, everySection) {
 }
 
 /**
+ * The hides as the feed numbers its rows today. An id still near its place: as it is. An id that is gone, or stands
+ * elsewhere now: the nearest record of the same source, kind and direction at the place. Without a place (a mark accepted
+ * before 0.50, a bought base's camera) the mark's own (from) tells only that the id stands elsewhere: it hides nothing then.
+ */
+function hidesNow(hides, recs) {
+    if (!hides.some((h) => h.place || h.from)) return hides;
+    const want = new Set(hides.map((h) => h.target)), byId = new Map();
+    recs.forEach((r) => { if (r && want.has(r.id)) byId.set(r.id, r); });
+    return hides.map((h) => {
+        const p = h.place, row = byId.get(h.target);
+        if (!p) return row && h.from && G.dist(row.lat, row.lon, h.from[0], h.from[1]) > HIDE_FROM_M ? null : h;
+        if ( (row && G.dist(row.lat, row.lon, p.lat, p.lon) <= HIDE_MOVED_M)) return h;
+        const src = h.target.split(':')[0] + ':', at = { bearing: p.brg, bidir: false };
+        let best = null, bd = HIDE_SAME_M;
+        recs.forEach((r) => {
+            if (!r || Math.abs(r.lat - p.lat) > 0.001 || typeof r.id !== 'string' || r.id.indexOf(src) !== 0 || FAMILY[r.type] !== FAMILY[p.type] || !compat(r, at)) return;
+            const d = G.dist(r.lat, r.lon, p.lat, p.lon);
+            if (d <= bd) { bd = d; best = r; }
+        });
+        return best ? Object.assign({}, h, { target: best.id }) : row ? null : h;
+    }).filter(Boolean);
+}
+
+/**
  * recs: the country's source records ({ id, source, ref, lat, lon, type, maxspeed, bearing, bidir, road, country,
  * edited, fetched, conf, section?, zone_len_m?, expires?, note? }).
- * opts: { today: 'YYYY-MM-DD', seen: { id: 'YYYY-MM-DD' } (added to), hides: [{ target, mark, at }], twins: bool,
+ * opts: { today: 'YYYY-MM-DD', seen: { id: 'YYYY-MM-DD' } (added to), hides: [{ target, mark, car?, at, place? }], twins: bool,
  *         everySection: bool (the checks only: the fold tests every section, without the ends grid) }
  * -> { records (the base, sorted by id), folded: n, toll: n (paid sections folded into a corridor), covered: n }
  */
@@ -285,8 +314,8 @@ function merge(recs, opts) {
     const o = opts || {};
     const today = o.today || new Date().toISOString().slice(0, 10);
     const seen = o.seen || {};
-    const list = recs.filter((r) => r && FAMILY[r.type] && isFinite(r.lat) && isFinite(r.lon) &&
-        !(r.type === 'average_section' && r.source !== 'own' && !(r.section && r.section.len_m >= G.MIN_SECTION_M))).slice();
+    const list = recs.filter((r) => r && FAMILY[r.type] && G.okPt(r.lat, r.lon) && !(r.type === 'average_section' &&
+        !(r.section && G.okPt(r.section.end_lat, r.section.end_lon) && (r.source === 'own' || (r.section.len_m >= G.MIN_SECTION_M && r.section.len_m <= G.MAX_SECTION_M)))));
     list.sort((a, b) => (S.rank(a.source) - S.rank(b.source)) || ((b.conf || 0) - (a.conf || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const groups = [];
     const grid = new Map();
@@ -412,12 +441,12 @@ function merge(recs, opts) {
         out = out.filter((r) => r.src.length);
     }
     // "no camera here", accepted by the owner
-    const hides = o.hides || [];
+    const hides = hidesNow(o.hides || [], list);
     if (hides.length) {
         out.forEach((r) => {
             const lone = S.isAddOnly(r.src[0].source);
             const h = hides.find((x) => x.target === r.id || r.src.some((s) => s.id === x.target && (lone || !S.isAddOnly(s.source))));
-            if (h) r.hidden = { why: 'own_no', mark: h.mark, at: h.at };
+            if (h) r.hidden = Object.assign({ why: 'own_no', mark: h.mark, at: h.at }, h.car ? { car: h.car } : {});
         });
         // ... and a paid file never brings that camera back as a point of its own nearby
         const hid = out.filter((r) => r.hidden && FAMILY[r.type] === 'point');
@@ -425,7 +454,7 @@ function merge(recs, opts) {
             out.forEach((r) => {
                 if (r.hidden || FAMILY[r.type] !== 'point' || !r.src.every((x) => S.isPaid(x.source))) return;
                 const h = hid.find((x) => compat(x, r) && G.dist(x.lat, x.lon, r.lat, r.lon) <= HIDE_M);
-                if (h) r.hidden = { why: 'own_no', mark: h.hidden.mark, at: h.hidden.at };
+                if (h) r.hidden = Object.assign({}, h.hidden);
             });
         }
     }

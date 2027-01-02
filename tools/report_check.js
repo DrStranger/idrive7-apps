@@ -28,7 +28,8 @@
  *      the offset across a restart, binding
  *      (right code, 5 wrong: burned, expired), commands only from the bound chat, sending (no link preview, silent),
  *      429 retry_after, 5xx doubling, 400 and 403 refused, 401 an hour of silence, 409 deleteWebhook, expired,
- *      unbinding; the receiver's queue sent end to end.
+ *      unbinding; the receiver's queue sent end to end; among strangers (messages over 4 MiB, wrong codes, a block), groups, another
+ *      program with the token, another bot's or chat's numbers, lower numbers of updates, a disk that refuses.
  *   8. Canaries: the token never in a log line of either process, in a file under data/ or on a page; the chat id and
  *      the binding code never in a log line.
  *   9. Memory: the report of a 3 h trip (180 segments) in a child process under a 40 MB heap.
@@ -171,6 +172,8 @@ const CAR = 'car-rep001', TOK = 'r'.repeat(40);
 const CAR2 = 'car-rep002', TOK2 = 's'.repeat(40);
 const MONO0 = 7200000;
 const BOOT = '3f1c2b9a-0000-4000-8000-0000000000b1';
+/** Every trip has a boot of its own, as in a car: two of one boot and one time are one drive recorded twice (Receiver 0.49.0). */
+const bootOf = (trip) => BOOT.slice(0, -12) + crypto.createHash('sha256').update(String(trip)).digest('hex').slice(0, 12);
 const TG_TOKEN = '123456:TEST-tokenCanary-0123456789abcdef';
 const CHAT = 555000123;
 const OTHER = 777000999;
@@ -185,7 +188,7 @@ async function startRecv(dir, extraEnv, over) {
     const env = RC.envFor(dir, Object.assign({ RECV_TOKENS: CAR + ':' + TOK + ',' + CAR2 + ':' + TOK2, RECV_DOMAIN: DOMAIN, RECV_TZ: 'Europe/Belgrade', RECV_TG_SUMMARY: 'off' }, extraEnv || {}));
     const srv = await R.start({
         env, sink: (l) => LOGS.push(l),
-        over: Object.assign({ now, reportFirstMs: 10 * HOUR, reportHook: (h) => { HOOK = h; } }, over || {})
+        over: Object.assign({ now, reportFirstMs: 10 * HOUR, reportBatch: 3, reportHook: (h) => { HOOK = h; } }, over || {})
     });
     srv.hook = HOOK;
     return srv;
@@ -260,7 +263,7 @@ function segsOf(rows, o) {
         const lines = part.map((x) => (x.u === null ? '' : String(Math.round(x.u))) + ',' + x.m + ',' + x.fresh + ',' + x.cells.join(','));
         const meta = {
             v: 1, car: o.car || CAR, trip: o.trip, seq: (o.seq0 || 0) + seq, n: (o.seq0 || 0) + seq + 1, final: last && o.final !== false,
-            why: last && o.final !== false ? 'end' : 'time', app: o.app || '0.30.0', node: 'v8.16.2', boot: o.boot === undefined ? BOOT : o.boot,
+            why: last && o.final !== false ? 'end' : 'time', app: o.app || '0.30.0', node: 'v8.16.2', boot: o.boot === undefined ? bootOf(o.trip) : o.boot,
             clock: o.off === null || o.off === undefined ? 'unset' : 'ok', off_ms: o.off === undefined ? null : o.off,
             tz_min: o.tzMin === undefined ? 60 : o.tzMin, mono0: part[0].m, mono1: part[part.length - 1].m, rows: part.length, cols: NC + 3, upd: {}, lost: 0
         };
@@ -603,7 +606,7 @@ async function checkPages() {
     // a trip not finished yet
     await upload(srv, tripSegs('20261216-1800-pg0003', 120, T0, DRIVE).slice(0, 1));
     r = await get(srv, '/t/' + CAR + '/20261216-1800-pg0003');
-    ok(/Отчёт появится, когда придёт последний сегмент \(или через 6 ч\)/.test(r.text), '5 ... a trip not finished: when the report comes');
+    ok(/Отчёт появится, когда придёт конец записи \(или через 6 ч\)/.test(r.text), '5 ... a trip not finished: when the report comes');
     // escaping: a report file with markup in a text field (written here as a broken file would be)
     const fA = path.join(dir, 'reports', CAR, tripA + '.json');
     const repA = readJ(fA);
@@ -614,18 +617,18 @@ async function checkPages() {
     // /tg in every state
     const out = path.join(dir, 'tg', 'out');
     r = await get(srv, '/tg');
-    ok(/Telegram выключен\. Чтобы включить: создайте бота у @BotFather, впишите его токен в файл \.env на сервере строкой RECV_TG_TOKEN=\.\.\., затем docker compose up -d/.test(r.text) &&
+    ok(/Telegram выключен\. Как включить: README, раздел «Telegram по шагам»/.test(r.text) &&
         r.text.indexOf('/tg/code') < 0, '5 /tg without the bridge: off, how to switch it on');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: false, why: 'bad_token', at: NOW }));
     r = await get(srv, '/tg');
-    ok(/Telegram не принял токен: проверьте RECV_TG_TOKEN/.test(r.text), '5 /tg: bad_token');
+    ok(/Telegram не принял токен бота\. Как исправить: README, раздел «Токен Telegram»/.test(r.text), '5 /tg: bad_token');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: 'connecting', bot: null, at: NOW }));
     r = await get(srv, '/tg');
     ok(/Мост запущен, но связи с Telegram пока нет\. Сообщения ждут в очереди/.test(r.text) && r.text.indexOf('Telegram выключен') < 0 && r.text.indexOf('@BotFather') < 0,
         '5 /tg: the bridge up, Telegram out of reach (connecting): «Мост запущен, но связи с Telegram пока нет», not «выключен, создайте бота» (review O-4)');
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: null, bot: 'catrec_test_bot', at: NOW - 20 * 60000 }));
     r = await get(srv, '/tg');
-    ok(/Мост Telegram не отвечает с 16\.12\.2026 18:10\. Сообщения ждут в очереди\. На сервере: docker compose ps tg; docker compose logs tg/.test(r.text), '5 /tg: the bridge\'s pulse is 20 min old: not answering', r.text.slice(-700));
+    ok(/Мост Telegram не отвечает с 16\.12\.2026 18:10\. Сообщения ждут в очереди\. Как исправить: README, раздел «Часть сервера не отвечает»/.test(r.text), '5 /tg: the bridge\'s pulse is 20 min old: not answering', r.text.slice(-700));
     fs.writeFileSync(path.join(out, 'status.json'), JSON.stringify({ on: true, why: null, bot: 'catrec_test_bot', at: NOW }));
     r = await get(srv, '/tg');
     ok(r.text.indexOf('не отвечает') < 0 && /<form method="post" action="\/tg\/code">\s*<input type="hidden" name="_csrf" value="[A-Za-z0-9_-]{43}"><button>Получить код<\/button><\/form>/.test(r.text) && /Бот: @catrec_test_bot/.test(r.text),
@@ -812,7 +815,7 @@ async function checkQueue() {
     // the message's variants: unknown time, partial, two cars, no domain, the car's own tz
     const r0 = { car: CAR, trip: 't1', time_known: false, start: null, dist_km: 3.2, duration_ms: 600000, avg_kmh: 30, max_kmh: 60, complete: 'partial', warnings: [], temps: {} };
     const m0 = X.make({ tz: 'UTC' }).message(r0, { multi: true });
-    ok(m0 === CAR + ' · Поездка (время неизвестно) · 3,2 км · 0:10 · Ø 30 км/ч · макс 60\nЧасть сегментов не дошла', '6 the message: two cars (the id first), time unknown, partial, no link without RECV_DOMAIN', m0);
+    ok(m0 === CAR + ' · Поездка (время неизвестно) · 3,2 км · 0:10 · Ø 30 км/ч · макс 60\nЧасть записи не дошла', '6 the message: two cars (the id first), time unknown, partial, no link without RECV_DOMAIN', m0);
     const r1 = Object.assign({}, r0, { time_known: true, start: T0, tz_min: 120, complete: 'final' });
     ok(X.make({ tz: 'UTC' }).message(r1, {}).indexOf('Ср 16.12 19:30') === 0 && X.make({ tz: 'Europe/Belgrade' }).message(Object.assign({}, r1, { tz_min: 0 }), {}).indexOf('Ср 16.12 18:30') === 0,
         '6 the time: the car\'s tz_min of the trip (Greece +120), RECV_TZ when the car says 0');
@@ -837,8 +840,9 @@ function fakeApi(token) {
             if (sc) return send(sc.status, sc.json || { ok: false, error_code: sc.status, description: 'scripted', parameters: sc.retry ? { retry_after: sc.retry } : undefined });
             if (method === 'getMe') return send(200, { ok: true, result: { id: 42, is_bot: true, first_name: 'Cat', username: 'catrec_test_bot' } });
             if (method === 'getUpdates') {
-                const off = body && typeof body.offset === 'number' ? body.offset : 0;
-                const list = s.updates.filter((u) => u.update_id >= off);
+                const off = s.asked = (body && body.offset) || s.asked || 0;           // offset 0 gives what was not confirmed yet
+                const anew = s.anew && off > Math.max(0, ...s.updates.map((u) => u.update_id)) + 10;    // numbered anew after a quiet week: what there is
+                const list = s.updates.filter((u) => anew || u.update_id >= off).slice(0, (body && body.limit) || 100);
                 if (list.length) return send(200, { ok: true, result: list });
                 return setTimeout(() => send(200, { ok: true, result: [] }), 25);
             }
@@ -1017,23 +1021,24 @@ async function checkBridge() {
     // binding: 5 wrong tries burn the code; an expired code
     control(tg, { bind: { code_sha256: sha('87654321'), exp: NOWB + 10 * HOUR, n: 2 }, unbind_n: 0, test_n: 0 });
     for (let i = 0; i < 5; i++) api.updates.push(msgUpdate(OTHER, '/start 1111111' + i));
-    await until(() => readJ(path.join(tg, 'out', 'status.json')).burned_n === 2, 10000);
+    await until(() => api.sends(OTHER).length === 5, 10000);
     api.updates.push(msgUpdate(OTHER, '/start 87654321'));
     await sleep(300);
-    ok(readJ(path.join(tg, 'out', 'status.json')).burned_n === 2 && readJ(path.join(tg, 'out', 'chat.json')).chat_id === CHAT && api.sends(OTHER).length === 5,
-        '7 5 wrong codes: the code burns (burned_n); the right code after that binds nothing; 5 short answers, then silence', api.sends(OTHER).length);
+    ok(api.sends(OTHER)[4].body.text === TG.TEXTS.burned && readJ(path.join(tg, 'out', 'status.json')).burned_n === null && readJ(path.join(tg, 'out', 'chat.json')).chat_id === CHAT && api.sends(OTHER).length === 5,
+        '7 5 wrong codes: the code is burned for that chat; the right code from it after that binds nothing; 5 short answers, then silence', api.sends(OTHER).length);
     control(tg, { bind: { code_sha256: sha('24682468'), exp: NOWB - 1000, n: 3 }, unbind_n: 0, test_n: 0 });
     api.updates.push(msgUpdate(OTHER, '/start 24682468'));
     await sleep(300);
     ok(readJ(path.join(tg, 'out', 'chat.json')).chat_id === CHAT, '7 an expired code: binds nothing');
     // unbinding: the chat goes, the queue waits
     control(tg, { bind: { code_sha256: sha('24682468'), exp: NOWB - 1000, n: 3 }, unbind_n: 1, test_n: 0 });
-    await until(() => readJ(path.join(tg, 'out', 'chat.json')).chat_id === null, 10000);
+    await until(() => readJ(path.join(tg, 'out', 'chat.json')).chat_id === null && readJ(path.join(tg, 'out', 'state.json')).bye.length === 0, 10000);
     const nS = api.sends().length;
+    ok(/^Этот чат отвязан от сервера/.test(api.sends()[nS - 1].body.text), '7 «Отвязать»: the chat is told that it is out (0.50.0)', JSON.stringify(api.sends()[nS - 1].body));
     queueMsg(tg, 'test-9', 'TEST-AFTER-UNBIND');
     await sleep(300);
     ok(readJ(path.join(tg, 'out', 'chat.json')).chat_id === null && api.sends().length === nS && exists(path.join(tg, 'queue', 'test-9.json')) && readJ(path.join(tg, 'out', 'status.json')).chat === false,
-        '7 «Отвязать» (unbind_n): chat.json null, nothing sent, the queue waits');
+        '7 «Отвязать» (unbind_n): chat.json null, nothing more sent, the queue waits');
     await b.close();
     // end to end, as the owner does it: «Получить код» on /tg, /start <код> in Telegram, then a trip's message
     const rd = tmpDir();
@@ -1064,6 +1069,181 @@ async function checkBridge() {
     await b.close();
     await srv.close();
     await api.stop();
+}
+
+/** The bridge among strangers, other programs, other chats and a disk that refuses (receiver 0.50.0). */
+async function checkBridgeOpen() {
+    NOWB = T0;
+    const api = fakeApi(TG_TOKEN), GROUP = -77, SUPER = -1009000000001;
+    const outOf = (tg, f) => readJ(path.join(tg, 'out', f)) || {};
+    const world = (chat) => {
+        const tg = path.join(tmpDir(), 'tg');
+        ['out', 'queue'].forEach((x) => fs.mkdirSync(path.join(tg, x), { recursive: true }));
+        control(tg, { bind: null, unbind_n: 0, test_n: 0 });
+        fs.writeFileSync(path.join(tg, 'in', 'answers.json'), JSON.stringify({ status: 'S', last: 'L', help: 'H' }));
+        if (chat) fs.writeFileSync(path.join(tg, 'out', 'chat.json'), JSON.stringify({ chat_id: chat, bound_at: T0, bind_n: 1 }));
+        api.reqs.length = 0; api.updates.length = 0; api.asked = 0; api.anew = false; api.script = {};
+        return tg;
+    };
+    const said = (chat) => api.sends(chat).map((x) => x.body.text);
+    const polls = () => api.reqs.filter((x) => x.method === 'getUpdates');
+    const type = (u, t) => { u.message.chat.type = t; return u; };
+    await api.start();
+
+    // 12 messages of 1 MB, and one that is too big alone, before the owner's
+    let tg = world(CHAT), b;
+    for (let i = 0; i < 12; i++) api.updates.push(msgUpdate(OTHER, 'x'.repeat(1100000)));
+    api.updates.push(msgUpdate(OTHER, 'x'.repeat(4400000)));
+    api.updates.push(msgUpdate(CHAT, '/status'));
+    b = startBridge(tg, api);
+    ok(await until(() => said(CHAT).length === 1, 15000) && said(CHAT)[0] === 'S' && polls()[0].body.limit === 20 && polls().some((x) => x.body.limit === 1) && api.sends(OTHER).length === 0,
+        '7 a stranger\'s messages of more than 4 MiB at once: asked for by fewer, one that is too big alone is passed over, the owner is answered', polls().map((x) => x.body.offset + '/' + x.body.limit).join(' '));
+
+    // Telegram numbers anew after a quiet week, lower
+    const high = upd;
+    upd = 500;
+    api.updates.length = 0; api.anew = true;
+    api.updates.push(msgUpdate(CHAT, '/last'));
+    await until(() => said(CHAT).length === 2, 10000);
+    await sleep(300);
+    ok(said(CHAT).slice(1).join() === 'L' && outOf(tg, 'state.json').offset === 501, '7 an update with a lower number: answered once, the offset goes down', said(CHAT).join() + ' ' + outOf(tg, 'state.json').offset);
+    const quiet = polls().length;
+    NOWB += 8 * 24 * HOUR;
+    await until(() => polls().slice(quiet).some((x) => x.body.offset === 0), 10000);
+    ok(polls().slice(quiet).some((x) => x.body.offset === 0), '7 ... and after days without one the bridge asks without its old number');
+    upd = high;
+    await b.close();
+
+    // a stranger tries codes all the time; the owner's own code still binds
+    tg = world(null);
+    control(tg, { bind: { code_sha256: sha('13571357'), exp: NOWB + HOUR, n: 1 }, unbind_n: 0, test_n: 0 });
+    for (let i = 0; i < 30; i++) api.updates.push(msgUpdate(OTHER, '/start 1'));
+    api.updates.push(msgUpdate(CHAT, '/start 13571357'));
+    b = startBridge(tg, api);
+    await until(() => outOf(tg, 'chat.json').chat_id === CHAT, 10000);
+    ok(outOf(tg, 'chat.json').chat_id === CHAT && api.sends(OTHER).length === 5, '7 30 wrong codes of a stranger: 5 answers, and the owner binds with his', api.sends(OTHER).length);
+    // all chats together have an end too
+    control(tg, { bind: { code_sha256: sha('24682468'), exp: NOWB + HOUR, n: 2 }, unbind_n: 0, test_n: 0 });
+    for (let i = 0; i < 300; i++) api.updates.push(msgUpdate(1000000 + (i >> 2), '/start 1'));
+    await until(() => outOf(tg, 'status.json').burned_n === 2, 20000);
+    api.updates.push(msgUpdate(OTHER, '/start 24682468'));
+    await sleep(300);
+    ok(outOf(tg, 'status.json').burned_n === 2 && outOf(tg, 'chat.json').chat_id === CHAT && !/1000001/.test(fs.readFileSync(path.join(tg, 'out', 'state.json'), 'utf8')),
+        '7 300 wrong codes from many chats: burned for everybody (burned_n); no chat id in state.json', JSON.stringify(outOf(tg, 'status.json').burned_n));
+    // a code sent in a group
+    control(tg, { bind: { code_sha256: sha('11223344'), exp: NOWB + HOUR, n: 3 }, unbind_n: 0, test_n: 0 });
+    api.updates.push(type(msgUpdate(SUPER, '/start 11223344'), 'supergroup'));
+    await until(() => said(SUPER).length === 1, 10000);
+    api.updates.push(msgUpdate(OTHER, '/start 11223344'));
+    await sleep(300);
+    ok(said(SUPER).join() === TG.TEXTS.group && outOf(tg, 'chat.json').chat_id === CHAT && outOf(tg, 'status.json').burned_n === 3, '7 the right code in a group: not bound, said why, and nobody who saw it there can use it', said(SUPER).join());
+    // a stranger who blocks the bot; the owner who did and is back
+    control(tg, { bind: { code_sha256: sha('55667788'), exp: NOWB + HOUR, n: 4 }, unbind_n: 0, test_n: 0 });
+    api.script.sendMessage = [{ status: 403 }];
+    api.updates.push(msgUpdate(888, '/start 1'));
+    await until(() => said(888).length === 1, 10000);
+    await sleep(100);
+    const err1 = outOf(tg, 'status.json').last_err;
+    api.script.sendMessage = [{ status: 403 }];
+    queueMsg(tg, 'test-1', 'ONE');
+    await until(() => outOf(tg, 'status.json').last_err === 'blocked', 10000);
+    const err2 = outOf(tg, 'status.json').last_err;
+    queueMsg(tg, 'test-2', 'TWO');
+    await until(() => outOf(tg, 'status.json').last_err === null, 10000);
+    ok(err1 === null && err2 === 'blocked' && outOf(tg, 'status.json').last_err === null, '7 «blocked» is said of the bound chat alone, and no longer once a message is delivered', JSON.stringify([err1, err2, outOf(tg, 'status.json').last_err]));
+
+    // another program with the token: one 409 is nothing, two are said on the page's file
+    api.script.getUpdates = [{ status: 409 }];
+    let n = polls().length;
+    await until(() => polls().length > n + 2, 10000);
+    const one = outOf(tg, 'status.json').conflict;
+    NOWB += HOUR;
+    api.script.getUpdates = [{ status: 409 }, { status: 409 }];
+    await until(() => outOf(tg, 'status.json').conflict === NOWB, 10000);
+    ok(one === null && outOf(tg, 'status.json').conflict === NOWB, '7 409 again within 10 minutes: status.json conflict; a single one is not', JSON.stringify([one, outOf(tg, 'status.json').conflict]));
+
+    // «Отвязать» while the disk refuses
+    fs.chmodSync(path.join(tg, 'tmp-n'), 0o500);
+    control(tg, { bind: null, unbind_n: 1, test_n: 0 });
+    await until(() => b.state.chat.chat_id === null, 10000);
+    await sleep(200);
+    const kept = [outOf(tg, 'chat.json').chat_id, b.state.state.applied.unbind_n];
+    fs.chmodSync(path.join(tg, 'tmp-n'), 0o700);
+    await until(() => outOf(tg, 'state.json').applied.unbind_n === 1, 10000);
+    ok(kept.join() === [CHAT, 0].join() && outOf(tg, 'chat.json').chat_id === null && outOf(tg, 'state.json').applied.unbind_n === 1, '7 «Отвязать» that could not be written: tried until it is, no new press, no way back at a restart', JSON.stringify([kept, outOf(tg, 'chat.json')]));
+    await b.close();
+
+    // a sent message whose file cannot be removed
+    tg = world(CHAT);
+    b = startBridge(tg, api);
+    queueMsg(tg, 'test-7', 'STUCK');
+    fs.chmodSync(path.join(tg, 'queue'), 0o500);
+    await until(() => said(CHAT).length === 1, 10000);
+    await sleep(300);
+    const sent1 = said(CHAT).length;
+    await b.close();
+    b = startBridge(tg, api);
+    await sleep(500);
+    const sent2 = said(CHAT).length;
+    fs.chmodSync(path.join(tg, 'queue'), 0o700);
+    await until(() => !fs.readdirSync(path.join(tg, 'queue')).length, 10000);
+    ok(sent1 === 1 && sent2 === 1 && said(CHAT).length === 1 && !fs.readdirSync(path.join(tg, 'queue')).length && outOf(tg, 'sent.json').sent.length === 1, '7 a sent message whose file stays: sent once, also over a restart, and removed when it can be', JSON.stringify([sent1, sent2, outOf(tg, 'sent.json').sent]));
+    await b.close();
+
+    // a number means something only with its bot and its chat
+    tg = world(CHAT);
+    b = startBridge(tg, api);
+    const fuel = 'fuel-' + CAR + '-20261216-1700-pb0001-1';
+    queueMsg(tg, fuel, 'FUEL');
+    await until(() => (outOf(tg, 'sent.json').sent || []).some((x) => x.id === fuel), 10000);
+    const mid = outOf(tg, 'sent.json').sent[0].mid, prices = () => outOf(tg, 'prices.json').prices || [];
+    const pay = async (chat, text) => {
+        const u = msgUpdate(chat, text), was = prices().length;
+        u.message.reply_to_message = { message_id: mid, date: 1, chat: { id: chat }, text: 'x' };
+        api.updates.push(u);
+        await until(() => prices().length > was, 10000);
+        return prices().slice(-1)[0].re;
+    };
+    const re1 = await pay(CHAT, '50');
+    control(tg, { bind: { code_sha256: sha('99887766'), exp: NOWB + HOUR, n: 2 }, unbind_n: 0, test_n: 0 });
+    api.updates.push(msgUpdate(OTHER, '/start 99887766'));
+    await until(() => outOf(tg, 'chat.json').chat_id === OTHER, 10000);
+    const re2 = await pay(OTHER, '51');
+    await b.close();
+    ok(re1 === fuel && re2 === 'fuel-unknown' && !fs.readFileSync(path.join(tg, 'out', 'sent.json'), 'utf8').includes(String(CHAT)), '7 the number of a message in another chat is not this one\'s: no refuel is taken by it', JSON.stringify([re1, re2]));
+    const T2 = TG_TOKEN.replace(/^\d+/, '987654321'), api2 = fakeApi(T2);
+    await api2.start();
+    api2.updates.push({ update_id: 3, message: { message_id: 9, date: Math.floor(NOWB / 1000), chat: { id: OTHER, type: 'private' }, text: '52', reply_to_message: { message_id: mid, date: 1, chat: { id: OTHER }, text: 'x' } } });
+    b = startBridge(tg, api2, {}, T2);
+    await until(() => prices().length === 3, 10000);
+    ok(api2.reqs.find((x) => x.method === 'getUpdates').body.offset === 0 && prices()[2].re === 'fuel-unknown' && prices()[0].u === null && outOf(tg, 'state.json').bot === '987654321', '7 a token of another bot: from its first update on, the old numbers forgotten', JSON.stringify([prices(), outOf(tg, 'state.json')]));
+    await b.close();
+    await api2.stop();
+
+    // a group bound before 0.50.0: the reports go on, nobody commands from it, and it may become a supergroup
+    tg = world(GROUP);
+    b = startBridge(tg, api);
+    api.updates.push(type(msgUpdate(GROUP, '/status'), 'group'), type(msgUpdate(GROUP, 'what a day'), 'group'), type(msgUpdate(GROUP, '55'), 'group'));
+    await until(() => said(GROUP).length === 1, 10000);
+    await sleep(200);
+    const inGroup = said(GROUP).join();
+    api.script.sendMessage = [{ status: 400, json: { ok: false, error_code: 400, parameters: { migrate_to_chat_id: SUPER } } }];
+    queueMsg(tg, 'test-3', 'MOVED');
+    await until(() => said(SUPER).length === 1, 10000);
+    await until(() => !fs.readdirSync(path.join(tg, 'queue')).length, 10000);
+    ok(inGroup === TG.TEXTS.private && !exists(path.join(tg, 'out', 'prices.json')) && said(SUPER).join() === 'MOVED' && outOf(tg, 'chat.json').chat_id === SUPER, '7 a group bound earlier: its command gets the reason, its prices are not taken, a report follows it to its new id', JSON.stringify([inGroup, said(SUPER)]));
+    await b.close();
+
+    // what the page says of it
+    NOW = NOWB;
+    const rd = tmpDir(), srv = await startRecv(rd), put = (f, x) => fs.writeFileSync(path.join(rd, 'tg', 'out', f), JSON.stringify(x));
+    fs.mkdirSync(path.join(rd, 'tg', 'out'), { recursive: true });
+    const look = async (conflict, chat) => { put('status.json', { on: true, why: null, bot: 'x_bot', at: NOW, conflict }); put('chat.json', { chat_id: chat, bound_at: T0, bind_n: 1 }); return [(await get(srv, '/tg')).text, (await get(srv, '/ui/api/tg')).json]; };
+    const p1 = await look(NOW - 60000, GROUP), p2 = await look(NOW - 2 * HOUR, CHAT), re = [/ещё одна программа с тем же токеном/, /Привязана группа/];
+    ok(re.every((x) => x.test(p1[0]) && !x.test(p2[0])) && re[0].test(p1[1].conflict) && re[1].test(p1[1].group) && !('conflict' in p2[1]) && !('group' in p2[1]), '7 «Telegram» says it in both looks: another program for an hour, a bound group; else nothing new', JSON.stringify([p1[1], p2[1]]));
+    await srv.close();
+    await api.stop();
+    NOW = NOWB = T0;
 }
 
 /* ======================= 8. canaries ======================= */
@@ -1296,12 +1476,12 @@ async function checkCarRuns() {
     await srv.close();
     srv = await startRecv(dir);
     pg = await get(srv, '/t/' + CAR + '/' + tNew);
-    const said = /Отчёт скоро пересчитается по новым правилам\./.test(pg.text);
+    const said = /Отчёт скоро пересчитается\./.test(pg.text);
     NOW += 60000;
     const sw = await srv.hook.sweep();
     const r3 = readJ(rf);
     ok(said && sw.done === 1 && r3.basis.calc === W.CALC && r3.runs.length === 2 && r3.runs[0].source === 'car' && r3.queued && tripQ() === qn,
-        '13 a report made by receiver 0.31.0 (no calc in its basis): «пересчитается по новым правилам», then computed again once with the car\'s runs, no second message', JSON.stringify([said, sw, r3.basis]));
+        '13 a report made by receiver 0.31.0 (no calc in its basis): «Отчёт скоро пересчитается», then computed again once with the car\'s runs, no second message', JSON.stringify([said, sw, r3.basis]));
     await srv.close();
 
     // the update over many reports of 0.31.0 (review S-1 of 17.12.2026): they are made again before any newer trip,
@@ -1420,7 +1600,7 @@ async function checkOneWriter() {
     // ... and a paper from the phone app, handed over as the receiver does it (report_uploads.js): the bridge reads it out of tg/in/up and
     // has Claude read it, with both folders read-only; no chat is bound
     const d2 = tmpDir(), tg2 = path.join(d2, 'tg'), upDir = path.join(tg2, 'in', 'up'), upId = 'ab'.repeat(16);
-    const shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), crypto.randomBytes(3000)]);
+    const shot = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 900 >> 8, 900 & 255, 1200 >> 8, 1200 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]), crypto.randomBytes(3000).map((x) => (x === 0xff ? 0 : x)), Buffer.from([0xff, 0xd9])]);
     const claude = { reads: 0, server: null };
     claude.server = http.createServer((req, res) => {
         const parts = [];
@@ -1705,12 +1885,12 @@ async function checkModesPages() {
     ix.trips[trip].basis = Object.assign({}, ix.trips[trip].basis, { calc: 2 });
     fs.writeFileSync(repF, JSON.stringify(rep));
     r = await get(srv, '/t/' + CAR + '/' + trip);
-    const stale = /Отчёт скоро пересчитается по новым правилам/.test(r.text);
+    const stale = /Отчёт скоро пересчитается/.test(r.text);
     await srv.hook.sweep();
     const again = readJ(repF);
     r = await get(srv, '/t/' + CAR + '/' + trip);
     ok(stale && again && again.basis.calc === W.CALC && JSON.stringify(again.modes) === modesOf(calc) && r.text.indexOf('<p>Режимы езды: Спорт индивидуальный 62%, Комфорт 38%</p>') > 0,
-        '14 a report of receiver 0.33 (calculation 2, no modes): «пересчитается по новым правилам», then computed again with the modes', JSON.stringify(again && [again.basis, again.modes]));
+        '14 a report of receiver 0.33 (calculation 2, no modes): «Отчёт скоро пересчитается», then computed again with the modes', JSON.stringify(again && [again.basis, again.modes]));
     rep.modes = [{ mode: '<img src=x>', ms: 5000 }];
     rep.runs[0].drive_mode = 'NEW_MODE<b>';
     fs.writeFileSync(repF, JSON.stringify(rep));
@@ -2378,7 +2558,8 @@ async function checkHistoryLate() {
     await s2.hook.sweep();
     const ms = Date.now() - t0;
     const hb = readJ(path.join(cd, 'health.json'));
-    ok(hb.trips.length === 1000 && hb.trips[0].trip === rows[1].trip && hb.trips[999].trip === '20261216-1815-hl0100' && ms < 1500, '15 1000 trips behind it: the newest 1000 rows kept, the sweep takes ' + ms + ' ms', ms);
+    const past = [].concat(...fs.readdirSync(cd).filter((f) => /^health\.\d{4}(-\d+)?\.json$/.test(f)).map((f) => readJ(path.join(cd, f)).rows)), both = new Set(past.concat(hb.trips).map((x) => x.trip));
+    ok(hb.trips.length === 900 && hb.trips[899].trip === '20261216-1815-hl0100' && past.length === 101 && both.size === 1001 && rows.every((x) => both.has(x.trip)) && ms < 1500, '15 1000 trips behind it: the oldest move into the files of their years, none is dropped, the sweep takes ' + ms + ' ms', [ms, hb.trips.length, past.length, both.size]);
     const line = LOGS.map((l) => { try { return JSON.parse(l); } catch (e) { return {}; } }).filter((l) => l.ev === 'report' && l.trip === '20261216-1815-hl0100').pop();
     if (line) info('15 the report with 1000 trips of history: ' + line.ms + ' ms');
     const badF = path.join(cd, 'health.json');
@@ -3184,7 +3365,7 @@ async function checkSummary() {
     const counting = (await get(srv, '/ui/api/car')).json, page = (await get(srv, '/t/' + CAR + '/' + names[1])).text;
     await srv.hook.sweep();
     const first = [q(/^fuel-/).length, q().length];
-    ok(counting.counting === 0 && counting.fuel.tanks.length === 0 && counting.fuel.current.km === 191 && /скоро пересчитается по новым правилам/.test(page), '17 the update from 0.36.0: «Состояние» is whole all the while', JSON.stringify([counting.counting, counting.fuel]));
+    ok(counting.counting === 0 && counting.fuel.tanks.length === 0 && counting.fuel.current.km === 191 && /скоро пересчитается/.test(page), '17 the update from 0.36.0: «Состояние» is whole all the while', JSON.stringify([counting.counting, counting.fuel]));
     for (let i = 0; i < 3; i++) await srv.hook.sweep();
     const half = q().length;             // one trip of the week is counted, the other not yet
     await all(); NOW += MIN; await srv.hook.sweep();
@@ -3232,8 +3413,8 @@ function checkWheelsCalc() {
     m = Health.mark(m, T0 + 10 * DAY, 200, sorts);
     const two = Health.mark(m, T0 + 5 * DAY, 300, sorts);
     ok(m.length === 1 && m[0].set === 200 && two.length === 2 && two[0].set === 300 && Health.lastSet(two).set === 300 && Health.mark(two, T0 + 4.5 * DAY, 400, sorts).length === 2, '19 two presses with no trip in between: one mark, the later; with one in between: two', JSON.stringify([m, two]));
-    const odd = Health.marks([null, 5, { at: 'x', set: 1 }, { at: 3, set: NaN }, { at: 2, set: 2 }, { at: 1, set: 1 }].concat(Array.from({ length: 45 }, (x, i) => ({ at: 100 + i, set: 1 }))));
-    ok(odd.length === 40 && odd[39].at === 144 && odd[0].at === 105 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, the newest 40', JSON.stringify(odd[0]));
+    const odd = Health.marks([null, 5, { at: 'x', set: 1 }, { at: 3, set: NaN }, { at: 2, set: 2 }, { at: 1, set: 1 }].concat(Array.from({ length: 205 }, (x, i) => ({ at: 100 + i, set: 1 }))));
+    ok(odd.length === 207 && odd[206].at === 304 && odd[0].at === 1 && Health.marks('x').length === 0 && Health.marks(undefined).length === 0 && Health.marks([{ at: 2, set: 2 }, null, { at: 1, set: 1, x: 1 }]).map((x) => JSON.stringify(x)).join() === '{"at":1,"set":1},{"at":2,"set":2}', '19 wheels.json: the usable marks only, by place, each of them: he made them all', JSON.stringify(odd[0]));
     // a set without sensors
     rows = healthRows(rept(5, { p: 2.4 }).concat(rept(3, { p: {}, n: 0 })));
     ok(Health.view(rows, null, [], T0).tyres.seen === true && Health.view(rows, null, M(5), T0).tyres.seen === false && Health.view(rows.slice(0, 7), null, M(5), T0).tyres.seen === true, '19 three trips on wheels that send no pressure: said so, no more trips promised');
@@ -3285,6 +3466,12 @@ async function checkWheels() {
     ok(bad.join('|') === ['car=' + CAR + '&m=notrip', 'car=' + CAR + '&m=notrip', 'm=nocar', 'm=nocar', 'car=' + CAR + '&m=nomark'].map((s) => '303 /car?' + s).join('|') && r.status === 403 && /<a href="\/car">Назад<\/a>/.test(r.text) && r2.status === 403 && x.wheels() === null,
         '19 a trip or a car that is not there, nothing to take back, another site, no token: refused, no file', bad.join('|') + [r.status, r2.status]);
     ok((await x.data('?m=notrip')).message === P.CAR_MSG.notrip && (await x.data('?m=__proto__')).message === null && (await get(x.srv, '/car?m=notrip')).text.indexOf('<p class="box">' + P.CAR_MSG.notrip) > 0, '19 ... with its message on both pages, an unknown code with none');
+    // the list is full: none goes for a new one
+    const full = path.join(x.dir, 'reports', CAR, 'wheels.json'), marks = Array.from({ length: Health.TH.marks }, (_, i) => ({ at: T0 - (900 - i) * DAY, set: T0 - (900 - i) * DAY }));
+    fs.writeFileSync(full, JSON.stringify({ v: 1, marks }));
+    const no = await x.press();
+    ok(no === '303 /car?car=' + CAR + '&m=wheelsfull' && JSON.stringify(x.wheels().marks) === JSON.stringify(marks) && /Не отмечено/.test((await x.data('?m=wheelsfull')).message), '19 200 changes there: one more is refused in words, none of them goes', no);
+    fs.unlinkSync(full);
     // before the first trip on the new set
     NOW += HOUR;
     let a = await x.press({ before: x.name(6) });
@@ -3747,19 +3934,19 @@ async function checkPriceBridge() {
     NOWB += 60000;
     b = startBridge(tg, api);
     for (let i = 0; i < 52; i++) { const u = msgUpdate(CHAT, String(9000 + i)); api.updates.push(u); }
-    await until(() => prices().length === 50 && prices()[49].values[0] === 9051, 10000);
-    ok(prices().length === 50 && prices()[0].values[0] === 9002 && prices().every((p, i, l) => p.n >= T0 + 60000 && (!i || p.n > l[i - 1].n)), '18 ... the file lost: n goes on by the clock; the newest 50 kept', JSON.stringify(prices().slice(0, 2)));
+    await until(() => prices().length === 52 && prices()[51].values[0] === 9051, 10000);
+    ok(prices().length === 52 && prices()[0].values[0] === 9000 && prices().every((p, i, l) => p.n >= T0 + 60000 && (!i || p.n > l[i - 1].n)), '18 ... the file lost: n goes on by the clock; none of 52 is dropped', JSON.stringify(prices().slice(0, 2)));
     // killed after a price was written and before the offset was: Telegram gives the update again. The first sign and the time
     // of a message from before 0.37.0, which has no number here
     await b.close();
-    const stf = path.join(tg, 'out', 'state.json'), st = readJ(stf), last = prices()[49], old = 'fuel-' + CAR + '-20261215-0900-pb0009-1';
+    const stf = path.join(tg, 'out', 'state.json'), st = readJ(stf), last = prices()[51], old = 'fuel-' + CAR + '-20261215-0900-pb0009-1';
     fs.writeFileSync(stf, JSON.stringify(Object.assign({}, st, { offset: last.u })));
     const sentF = path.join(tg, 'out', 'sent.json'), sentL = readJ(sentF).sent, sec = Math.floor(NOWB / 1000) - 7200;
     fs.writeFileSync(sentF, JSON.stringify({ v: 1, sent: [{ id: old, at: sec * 1000 + 700, ok: true }, { id: 'fuel-' + CAR + '-20261215-0900-pb0010-1', at: sec * 1000 + 40000, ok: true }].concat(sentL) }));
     b = startBridge(tg, api);
     api.updates.push({ update_id: last.u, message: { message_id: 1, date: sec, chat: { id: CHAT, type: 'private' }, text: '9051' } });
     await until(() => (readJ(stf) || {}).offset > last.u, 10000);
-    ok(prices().length === 50 && prices()[49].n === last.n, '18 ... an update given again after a crash: its price is there already', JSON.stringify(prices().slice(-2)));
+    ok(prices().length === 52 && prices()[51].n === last.n, '18 ... an update given again after a crash: its price is there already', JSON.stringify(prices().slice(-2)));
     const re = async (text, date) => {
         const u = msgUpdate(CHAT, '9333');
         u.message.reply_to_message = { message_id: 7777, date, chat: { id: CHAT }, text };
@@ -3828,7 +4015,7 @@ async function main() {
         if (want(4)) await checkTyres();
         if (want(5)) await checkPages();
         if (want(6)) await checkQueue();
-        if (want(7)) await checkBridge();
+        if (want(7)) { await checkBridge(); await checkBridgeOpen(); }
         if (want(8)) await checkCanaries();
         if (want(9)) await checkMemory();
         if (want(10)) await checkOneWriter();
