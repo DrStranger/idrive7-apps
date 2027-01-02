@@ -156,9 +156,12 @@ function facts(u, settings, page) {
     return w;
 }
 
+/** No answer, or no name for the server: a garage, a road without a signal. It goes by itself with the next network, so for LOST_DAYS after the last contact it is no trouble ('days' on our page). */
+const passing = (u, up, st) => { const d = Date.now() - ((u.diary && u.diary.seen) || st.lastSentAt || 0); return (up.state === 'retry' || up.state === 'dns') && d >= 0 && d < LOST_DAYS * DAY; };
+
 function tell(u) {
     const st = u.store.stats(), up = u.up.view(), full = st.state === 'error';
-    return { waiting: waitingOf(u, tripOf(u)) + (st.ready ? keptOf(st) : 0), trouble: full ? (st.why === 'no_space' ? 'flash' : 'store') : up.state === 'refused' ? 'key' : AWAY[up.state] || up.state === 'error' || up.state === 'retry' ? 'server' : null,
+    return { waiting: waitingOf(u, tripOf(u)) + (st.ready ? keptOf(st) : 0), trouble: full ? (st.why === 'no_space' ? 'flash' : 'store') : up.state === 'refused' ? 'key' : passing(u, up, st) ? null : AWAY[up.state] || up.state === 'error' || up.state === 'retry' ? 'server' : null,
         dead: got(() => u.grant.holds.cams && u.cams._on() && deadOf(u), false) };
 }
 
