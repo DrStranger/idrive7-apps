@@ -259,7 +259,8 @@ function truths() {
     };
     const NEW = { up: { state: 'none', paired: false, host: null } }, got = { asked: true, was: true, holds: all, has: theirs }, cam = (o) => Object.assign({ why: () => null, view: () => null, law: () => false, low: false }, o);
     let s = at({}, NEW); ok(/^Пока не подключён \/ поездки пишет Cat Clusters$/.test(s.line) && /«Ещё», «Сервер», «Передать в Cat Link»/.test(s.card('server')), 'true: nothing handed over: who records, and where the button is', s.line + ' ' + s.card('server'));
-    s = at({ version: '0.47.0' }, NEW); ok(/Нажмите там «Передать в Cat Link»/.test(s.card('server')), 'true: from 0.47 on it is on the first page there', s.card('server'));
+    s = at({ version: '0.47.0' }, NEW); ok(/«Как раньше».*«Ещё», «Сервер», «Передать в Cat Link»/.test(s.card('server')), 'true: from 0.47 on the way there begins at «Как раньше»', s.card('server'));
+    s = at({}, NEW); ok(!/Как раньше/.test(s.card('server')), 'true: beside 0.46 it does not', s.card('server'));
     s = at({ silent: 61000 }, NEW); ok(/^Поездки не пишутся/.test(s.line) && s.trips === 'не пишутся' && s.cams === 'не предупреждают' && /молчит/.test(s.look), 'true: Cat Clusters is silent and the recording is its own: nobody records, nobody warns', s.line + s.trips + s.cams);
     s = at({ silent: 59000 }, NEW); ok(/^Пока не подключён/.test(s.line), 'true: not within a minute', s.line);
     s = at({ silent: 61000, was: true }); ok(/^Поездки не пишутся/.test(s.line) && !/можно удалить/.test(s.line), 'true: taken back and silent: not «can be removed»', s.line);

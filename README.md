@@ -148,7 +148,7 @@ Pick a theme and a layout on the center screen, or let each follow the SPORT / C
 
 <img src="apps/cat_link/icon.png" width="72" align="left" alt="Cat Link icon">
 
-An app of its own (`apps/cat_link`), not in the Store yet: records the trips and sends them to your own server, decides when to warn of a speed camera and carries the fault list, in place of Cat Clusters and only after your press in both. It draws nothing on the instruments or the HUD. How to hand over and how to take everything back: [apps/cat_link/README.md](apps/cat_link/README.md).
+An app of its own (`apps/cat_link`), since 0.1.0 in the Store: records the trips and sends them to your own server, decides when to warn of a speed camera and carries the fault list, in place of Cat Clusters and only after your press in both. It draws nothing on the instruments or the HUD. How to hand over and how to take everything back: [apps/cat_link/README.md](apps/cat_link/README.md).
 
 ## Faults («Ошибки»)
 

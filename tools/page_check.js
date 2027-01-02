@@ -3466,10 +3466,10 @@ async function camsViews2(lang) {
         ['waiting', pos({ state: 'waiting' }), null, R ? /^ждём позицию от машины$/ : /^waiting for the car's position$/, 'grey'],
         ['quiet, no fix yet', pos({ state: 'quiet', ageS: null }), null, R ? /^ждём позицию от машины$/ : /^waiting for the car's position$/, 'grey'],
         // O-1: fixes came on the move and the car stands now (it may send none standing): not «ждём», the base's line
-        ['quiet, standing', pos({ state: 'quiet', ageS: 40, still: true }), null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
+        ['quiet, standing', pos({ state: 'quiet', ageS: 40, still: true }), null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000) + '$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
         ['built-in base', (v) => { v.data.src = 'base'; v.data.built = '2026-12-16T21:21:00Z'; }, null, R ? /^вкл\. · встроенная база: Сербия и соседи$/ : /^on · built-in base: Serbia and neighbours$/, 'green'],
-        ['old base', (v) => { v.data.ageDays = 8; v.data.checked = now() - 8 * 86400000; }, null, R ? new RegExp('^вкл\\. · база с сервера не обновлялась с ' + day(now() - 8 * 86400000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · server base not updated since \d\d\.\d\d(\.\d{4})?$/, 'amber'],
-        ['the server\'s base', null, null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000).replace('.', '\\.') + '(\\.\\d{4})?$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
+        ['old base', (v) => { v.data.ageDays = 8; v.data.checked = now() - 8 * 86400000; }, null, R ? new RegExp('^вкл\\. · база с сервера не обновлялась с ' + day(now() - 8 * 86400000) + '$') : /^on · server base not updated since \d\d\.\d\d(\.\d{4})?$/, 'amber'],
+        ['the server\'s base', null, null, R ? new RegExp('^вкл\\. · база с сервера от ' + day(now() - 26 * 3600000) + '$') : /^on · base from the server of \d\d\.\d\d(\.\d{4})?$/, 'green'],
     ];
     for (const c of CARD) {
         const where = lang + ' main [cams card: ' + c[0] + ']';

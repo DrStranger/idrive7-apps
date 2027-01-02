@@ -75,7 +75,7 @@ function facts(u, settings, page) {
     w.erased = lostOf(st.lost, d); w.once = d.once === true;
     w.seen = d.seen || got(() => r.store.lastSentAt, null) || null;
     w.old = g.theirs ? th.waiting : null; w.oldLost = th.erased && (th.erased.segs > 0 || th.erased.trips > 0) ? th.erased : null;       // of the trips before: Cat Clusters'
-    w.path = /^0\.46(\.|$)/.test(g.version || '');              // where the button is over there
+    w.path = /^0\.46(\.|$)/.test(g.version || '');              // its server's page is one press from the first one; from 0.47 on «As before» lies between them
     w.host = up.url || up.host || (g.taken && g.host) || null; w.lastHost = d.host || null;
     w.code = up.code || null;
     w.paired = up.paired === true && up.state !== 'refused' && !!up.host;

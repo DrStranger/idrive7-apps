@@ -187,7 +187,7 @@ class Grant {
     _speak() {
         const w = this.parts.wishes, rec = this.parts.recorder, cams = this.parts.cams, paired = this._paired(), t = (this.parts.tell && this._try('tell', () => this.parts.tell())) || {}, off = (k) => this._try('switch', () => this.settings.get(k) === false) === true;
         const done = this.out.put({ ready: !!rec && !this.old, paired, noshadow: !!cams && cams.low === true, trip: !!(rec && rec.trip),
-            asks: this._asks(paired), holds: Object.assign({}, this.holds), waiting: t.waiting || 0, trouble: this.lacks() ? 'flash' : t.trouble || null, dead: t.dead === true, off: { rec: off('recOn'), cams: off('camsOn') },
+            asks: this._asks(paired), holds: Object.assign({}, this.holds), waiting: t.waiting || 0, trouble: this.lacks() ? 'flash' : t.trouble || null, dead: t.dead === true, off: { rec: this.holds.rec && off('recOn'), cams: this.holds.cams && off('camsOn') },
             scan: w ? w.scan : null, log: w ? w.log : null, maps: w ? w.maps : null, took: { hand: this.handed && isInt(this.handed.n) ? this.handed.n : null, log: w ? w.took.log : null, maps: w ? w.took.maps : null } });
         if (done) { this.spoke = this.mono(); this.trip = !!(rec && rec.trip); }
         return done;

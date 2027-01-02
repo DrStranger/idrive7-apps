@@ -109,8 +109,8 @@ const PROB = {
         : card(both(w), L('silent'), L('silent1'), w.recs ? L('writes') : null, C.live, { steps: [L('how1'), L('noCC')] }) }),
     // the recording is Cat Clusters', and nobody records
     mute: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['apps', 'mute'], L('silent'), L('mute1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('how1'), L('noCC')] }) }),
-    lost: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['apps', 'gone'], L('goneN'), L('gone1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L('inServer'), L('retake'), L('regive')] }) }),
-    late: (w) => ({ text: L('lateN'), look: card(both(w), L('lateN'), w.by === 'ccoff' ? L('tCCoffN') : w.by === 'cc' ? L('late1') : null, noNow(w) || (w.wait ? L('waiting', w.wait) : null), C.blueHi, { steps: [L('inServer'), L('give2'), L('take2')] }) }),
+    lost: (w) => ({ text: L('stop'), trips: L('tOff'), look: card(['apps', 'gone'], L('goneN'), L('gone1'), w.wait ? L('waiting', w.wait) : null, C.amber, { steps: [L(w.path ? 'inServer' : 'inServerB'), L('retake'), L('regive')] }) }),
+    late: (w) => ({ text: L('lateN'), look: card(both(w), L('lateN'), w.by === 'ccoff' ? L('tCCoffN') : w.by === 'cc' ? L('late1') : null, noNow(w) || (w.wait ? L('waiting', w.wait) : null), C.blueHi, { steps: [L(w.path ? 'inServer' : 'inServerB'), L('give2'), L('take2')] }) }),
 };
 const lostV = (w) => (!w.erased ? L('ringV') : sort(w) === 'gone' ? (w.erased.trips ? L('ringN', w.erased.trips) : L('ringV')) : L(sort(w) === 'goneGap' ? 'gapV' : 'goneV'));
 const heldOf = (w) => (w.held ? [L('held', N('pieces', w.held))] : []);
@@ -181,7 +181,7 @@ function serverOf(w) {
     if (w.prob === 'days') return R(L('vLost'), 'bad', lostLook(w), true);
     if (p === 'old') return R(L('vNone'), 'none', w.prob ? PROB[w.prob](w).look : oldLook(w));
     if (p === 'unknown') return R(L('unk'), 'wait', card(['server', 'wait'], L('looking'), L('unk1'), L('unkF')));
-    if (p === 'fresh' || p === 'offer') return R(L('vNone'), 'none', card(['server', 'none'], L('how'), null, noNow(w), C.blueHi, { steps: [L('how1'), w.path ? L('how2path') : L('how2'), L('how3')], acts: [addr(w, L('typeSelf'))] }));
+    if (p === 'fresh' || p === 'offer') return R(L('vNone'), 'none', card(['server', 'none'], L('how'), null, noNow(w), C.blueHi, { steps: [L(w.path ? 'how1' : 'how1b'), L('how2path'), L('how3')], acts: [addr(w, L('typeSelf'))] }));
     if (p === 'other') return R(L('vWaitNet'), 'wait', card(['server', 'wait'], L('other'), [L('tOther1'), L('tOther2')], L('nothing'), C.dim, { acts: list(w, [net(w)]) }));
     if (w.drive && (p === 'opening' || p === 'code')) return R(L('vCodePark'), 'wait', card(['server', 'wait'], L('codeLeft'), L('codePark'), calm(w, 'notLost'), C.live));
     if (p === 'opening' && !w.net) return R(L('vNoNet'), 'bad', noNetLook(w), true);
@@ -191,7 +191,7 @@ function serverOf(w) {
     if (w.done) return R(L('vOk'), 'ok', card(['server', 'ok'], L('ready'), [w.why === 'trip' ? L('done1') : w.why ? L('done1c') : w.recOn ? L('done1b') : L('recOff')].concat(!w.why && !w.recOn ? L('tOff1') : [], w.alone ? [] : [before(w, 'done2') || (w.old === 0 ? L('done2b') : null)].filter((x) => x)), L('doneFoot'), C.live));
     if (w.trouble && w.wait) return R(L(SELF[w.trouble] || 'vTrouble'), SELF[w.trouble] ? 'wait' : 'bad', away(w), true);
     if (w.wait && !w.net) return R(L('vWaitNet'), 'wait', card(['server', 'wait'], L('noNetNow'), lastSeen(w), L('goSelf'), C.blueHi, { acts: list(w, [net(w)]) }));
-    return R(L('vOk'), 'ok', card(['server', 'ok'], L('linked'), lastSeen(w), before(w, 'done2') || (w.wait ? L('waiting', w.wait) : all(w, 'allSentF')), w.old || w.wait ? C.blueHi : C.live));
+    return R(L('vOk'), 'ok', card(['server', 'ok'], L('linked'), lastSeen(w), before(w, 'done2') || (w.wait ? L('waiting', w.wait) : w.seen ? all(w, 'allSentF') : null), w.old || w.wait ? C.blueHi : C.live));
 }
 /** What is lost, and that room runs out, is said beside whatever else the row says; once, and not beside a line that says the opposite. */
 function tripsRow(w) {
@@ -212,7 +212,7 @@ function tripsOf(w) {
     if (t) return row('trips', L('trips'), PROB[t](w).trips, PROB[t](w).small || ['trips', 'bad'], PROB[t](w).look, { amber: t !== 'full' || w.by !== 'cc' });
     const ours = w.by === 'us' || w.alone, back = p === 'back' && (w.wait > 0 || w.kept > 0), safe = w.erased || w.oldLost ? before(w, 'tOld') : L('tCC1');
     // not ours: whose it is, as Cat Clusters says it; what waits here after he took it back comes first
-    if (!ours && w.by === 'ccoff' && !back) return R(L('tOff'), 'none', L('tCCoffN'), L('tCCoff1'), w.why ? L(why(w)[0]) : null);
+    if (!ours && w.by === 'ccoff' && !back) return R(L('tOff'), 'none', L('tCCoffN'), L(w.path ? 'tCCoff1' : 'tCCoff1b'), w.why ? L(why(w)[0]) : null);
     if (!ours && w.by === 'ccsoon' && !back) return R(L('backV'), 'none', L('backN'), [L('back1'), L('moveYet')], w.why ? L(why(w)[0]) : null);
     if (p === 'unknown' || (!ours && w.by === 'unknown' && !back)) return w.by === 'us' && w.recOn ? R(L('tOurs'), 'wait0', L('tOursN')) : R(L('unk'), 'none', L('unkN'), L('unk1'), L('unkF'));
     if (w.other) return R(L('tOtherV'), 'none', L('other'), [L('tOther1'), L('tOther2')], L('nothing'));

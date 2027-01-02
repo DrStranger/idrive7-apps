@@ -159,7 +159,7 @@ const S = {
         r.b.srv.seg = 201; await r.drive(0, 90); await r.drive(145); await r.idle(400, 500);
         const sent = own().filter((a) => /segments/.test(a.path) && a.st === 201);
         ok(sent.length > 1 && r.o.link.unsent === 0, 'queue: then it goes, to the last piece', sent.length + ' sent, ' + r.o.link.unsent + ' wait');
-        ok(sent.every((a) => a.car === r.o.cc.car && /^cat-link\/0\.1\.0 \(cat-clusters\/0\.46\.0\) node\//.test(a.ua)), 'queue: under its own name beside Cat Clusters\'', sent[0] && sent[0].ua);
+        ok(sent.every((a) => a.car === r.o.cc.car && /^cat-link\/0\.1\.0 \(cat-clusters\/0\.\d+\.\d+\) node\//.test(a.ua)), 'queue: under its own name beside Cat Clusters\'', sent[0] && sent[0].ua);
         ok(!r.lost.length, 'queue: no piece ever left the flash without a 2xx', r.lost.join('; '));
         const logs = own().filter((a) => a.log), text = (n) => logs.filter((a) => a.log === n).map((a) => a.text).join('');
         ok(/grant: taken over/.test(text('cat_link.log')) && !/given to Cat Link/.test(text('cat_link.log')), 'queue: its own log under its own name', logs.map((a) => a.log).join());

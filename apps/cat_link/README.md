@@ -9,7 +9,7 @@
 ## Как передать запись
 
 1. Нужны Cat Clusters 0.46 или новее и машина на стоянке.
-2. В Cat Clusters откройте «Ещё», «Сервер» и нажмите «Передать в Cat Link».
+2. В Cat Clusters откройте «Как раньше», «Ещё», «Сервер» (в 0.46 сразу «Ещё») и нажмите «Передать в Cat Link».
 3. Откройте Cat Link: «Cat Clusters передаёт дела». Нажмите «Взять», у вас две минуты. Адрес сервера и настройки перейдут сами.
 4. Примите новый код на телефоне: у Cat Link свой ключ, машина та же.
 
@@ -46,7 +46,7 @@
 Records the trips and sends them to your server, decides when to warn of a speed camera, and takes the fault list to the server. All of it in place of Cat Clusters, and only once you have pressed there and here. Cat Link draws nothing on the instrument cluster or the head-up display: Cat Clusters shows the warnings, as before.
 
 1. You need Cat Clusters 0.46 or newer, and the car parked.
-2. In Cat Clusters open "More", "Server" and press "Hand over to Cat Link".
+2. In Cat Clusters open "As before", "More", "Server" (in 0.46 "More" at once) and press "Hand over to Cat Link".
 3. Open Cat Link: "Cat Clusters hands over". Press "Take over" within two minutes. The server's address and the settings come over by themselves.
 4. Accept the new code on the phone: Cat Link has a key of its own, for the same car.
 
