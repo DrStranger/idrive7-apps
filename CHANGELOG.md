@@ -2,13 +2,10 @@
 
 Newest first. Dates are when the build was pushed.
 
-## Jan 3 2027
+## Jan 2 2027
 
 - **Cat Link 0.1.0: a second app that does the work, so that Cat Clusters only draws.** It records the trips, looks for the speed cameras, carries the fault list and talks to your own server. Nothing changes until you press two buttons: «Передать в Cat Link» in Cat Clusters, then «Взять» here; one press in Cat Clusters takes everything back. It needs Cat Clusters 0.46.0 or newer. What it does and what was checked: [apps/cat_link/CHANGELOG.md](apps/cat_link/CHANGELOG.md). Not checked on a car yet.
 - **The server's code of 0.49.0, 0.50.0 and 0.50.1** is in this repository now; its notes stand under their own days.
-
-## Jan 2 2027
-
 - **Cat Clusters 0.47.0: «Просто», a new first page.** Nothing to set up; your settings stay as they are, and nothing is written until you press something. cluster-render stays 0.9.10.
   - **One list, one large picture.** Six rows: «Приборы», «HUD», «Карта», «Камеры», «Тонкая настройка», «Как раньше». Turning the controller only looks, a press sets; the picture on the right shows what the row under the controller is. The controller goes through everything by turning; a push left goes back to the row you came from. A finger works everywhere too.
   - **«Приборы»**: the 16 themes with their pictures, and «По режимам езды» for a theme of its own in COMFORT, SPORT and ECO PRO. **«HUD»**: the 14 layouts, «Как с завода» among them, and when the turns show. **«Карта телефона»**, **«Камеры»**: four places each, both displays, one of them, or nowhere.

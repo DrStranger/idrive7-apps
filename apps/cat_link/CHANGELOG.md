@@ -2,7 +2,7 @@
 
 Newest first. Dates are when the build was pushed.
 
-## Jan 3 2027
+## Jan 2 2027
 
 - **Cat Link 0.1.0: a second app that does the work, so that Cat Clusters only draws.** It needs Cat Clusters 0.46.0 or newer; beside an older one it records nothing and says why.
   - **It takes over by your two presses only**: "Hand over to Cat Link" in Cat Clusters, then "Take over" here within two minutes, parked. The server's address, whose car it is and the settings come over. A code for the phone follows: Cat Link has its own key, for the same car. Taken too late, hand over once more by the same button. Nothing ever goes over by a time-out, during a trip, a demo or a theme's trial.
